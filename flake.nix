@@ -2,7 +2,7 @@
   description = "Guillaume's machines and home-manager configs";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
     quickshell = {
       url = "github:quickshell-mirror/quickshell";
