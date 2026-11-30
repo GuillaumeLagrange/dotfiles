@@ -235,8 +235,8 @@ side.
   the row's actions. Firefox's tabs come from the TabCtl extension, installed in every profile by policy, and
   its native host (`pkgs/tabctl/`), over D-Bus.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
-  palette there (stylix's red, yellow, green, blue and purple: its orange and aqua are too close to their
-  neighbours to tell apart as a dot), set and changed from omp-panel's side pane, never declared. It
+  palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
+  lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It
   shows as the session's zellij accent (a `session-<colour>` theme: stylix's with `zellijAccent`'s three
   slots recoloured), as a border on its terminal windows (window rules in `~/.local/state/zellij-sessions/niri.kdl`,
   an optional `include` at the end of niri's config), and as a dot on the bar's strip blocks and workspace map.

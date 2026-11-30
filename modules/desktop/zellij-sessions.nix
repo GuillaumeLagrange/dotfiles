@@ -9,29 +9,27 @@
 }:
 let
   colors = config.lib.stylix.colors.withHashtag;
-  # Only hues far enough apart to tell at a glance as a dot: the theme's orange and
-  # aqua sit too close to red/yellow and green/blue, and orange is the bar's focus.
+  swatch = name: color: { inherit name color; };
+  # The theme's hues, then hues it lacks (blues, violets) at its chroma, and darker
+  # or lighter shades of its own. Each at least ΔE 0.065 (OKLab) from every other;
+  # aqua stays out, 0.051 from green. New sessions get them in this order.
   palette = [
-    {
-      name = "red";
-      color = colors.base08;
-    }
-    {
-      name = "yellow";
-      color = colors.base0A;
-    }
-    {
-      name = "green";
-      color = colors.base0B;
-    }
-    {
-      name = "blue";
-      color = colors.base0D;
-    }
-    {
-      name = "purple";
-      color = colors.base0E;
-    }
+    (swatch "red" colors.base08)
+    (swatch "yellow" colors.base0A)
+    (swatch "green" colors.base0B)
+    (swatch "blue" colors.base0D)
+    (swatch "purple" colors.base0E)
+    (swatch "sky" "#6aa3dd")
+    (swatch "violet" "#8e7fc9")
+    (swatch "ice" "#82cfe1")
+    (swatch "forest" "#579766")
+    (swatch "magenta" "#b5689d")
+    (swatch "lilac" "#ccb5e8")
+    (swatch "orange" colors.base09)
+    (swatch "bronze" "#9e824c")
+    (swatch "sand" colors.base05)
+    (swatch "rust" colors.base0F)
+    (swatch "rose" "#e2b3b5")
   ];
   stylixTheme = config.programs.zellij.themes.stylix.themes.default;
 in
