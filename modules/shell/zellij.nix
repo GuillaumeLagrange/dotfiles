@@ -1,4 +1,9 @@
-{ pkgs, config, ... }:
+{
+  pkgs,
+  config,
+  lib,
+  ...
+}:
 let
   zellijFzfGetSession = pkgs.writeShellScriptBin "zellij-fzf-get-session" ''
     sessions=$(${config.programs.zellij.package}/bin/zellij list-sessions --short 2>/dev/null)
@@ -148,6 +153,25 @@ in
     package = pkgs.unstable.zellij;
     layouts.guiom = ./zellij-layout-guiom.kdl;
   };
+
+  # zellij 0.46's tab bar highlights the tab at the last column the mouse was seen on
+  # in the bar, even after it left, with ribbon_unselected's emphasis_1 behind its
+  # base: the same colour in stylix's theme. The session-* themes inherit this.
+  programs.zellij.themes.stylix.themes.default.ribbon_hover =
+    lib.mkIf config.stylix.targets.zellij.enable
+      (
+        let
+          c = config.lib.stylix.colors.withHashtag;
+        in
+        {
+          background = c.base03;
+          base = c.base05;
+          emphasis_0 = c.base08;
+          emphasis_1 = c.base09;
+          emphasis_2 = c.base0D;
+          emphasis_3 = c.base0F;
+        }
+      );
 
   xdg.configFile."zellij/config.kdl".source = ./zellij.kdl;
 
