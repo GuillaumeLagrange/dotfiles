@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Drive claude.ai artifacts through Claude Code's built-in Artifact tool (headless `claude -p`).
+# Local copies live in a cache outside any worktree; see SKILL.md.
+set -euo pipefail
+
+CACHE_ROOT="${CLAUDE_ARTIFACTS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-artifacts}"
+MODEL="${CLAUDE_ARTIFACTS_MODEL:-sonnet}"
+TIMEOUT="${CLAUDE_ARTIFACTS_TIMEOUT:-600}"
+TOOLS="Artifact,ArtifactComments,ArtifactData,Read,Write,Edit,Glob,Grep"
+
+usage() {
+	cat >&2 <<'EOF'
+usage:
+  artifact pull <url> [--all] [--force]   sync published files into the cache; prints the local dir
+  artifact push <url> [path...]           publish locally edited files (default: every changed file)
+  artifact status <url>                   list local changes not yet pushed
+  artifact dir <url>                      print the local dir
+  artifact do [<url>] <instruction>       anything else (comments, new artifact, list, data), run by Claude Code
+EOF
+	exit 2
+}
+
+die() { echo "artifact: $*" >&2; exit 1; }
+
+# Cache key: the artifact id from claude.ai/artifact/<id> or claude.ai/code/artifact/<uuid>.
+slug() {
+	local u="${1%%#*}"; u="${u%%\?*}"; u="${u%/}"
+	[[ "$u" == *claude.ai/*artifact/* ]] || die "not a claude.ai artifact url: $1"
+	printf '%s' "${u##*/}"
+}
+clean_url() { printf '%s' "${1%%#*}"; }
+dir_of() { printf '%s/%s' "$CACHE_ROOT" "$(slug "$1")"; }
+
+# Runs one headless Claude Code session; stream-json goes to $1.
+run_claude() {
+	local log="$1" cwd="$2" prompt="$3"; shift 3
+	(cd "$cwd" && CLAUDE_CODE_ARTIFACT=1 CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0 timeout "$TIMEOUT" \
+		claude -p "$prompt" --model "$MODEL" --tools "$TOOLS" --allowedTools "$TOOLS" \
+		--permission-mode dontAsk --max-turns 12 --output-format stream-json --verbose "$@" \
+		</dev/null >"$log" 2>/dev/null) || true
+}
+tool_results() {
+	jq -r 'select(.type=="user") | .message.content[]? | select(.type=="tool_result")
+		| .content | if type=="array" then map(.text // "") | join("") else (. // "") end' "$1"
+}
+final_text() { jq -r 'select(.type=="result") | .result // empty' "$1"; }
+failed() { [[ "$(jq -r 'select(.type=="result") | .is_error' "$1")" != "false" ]]; }
+
+# Manifest: sha256 of every synced file, relative to the artifact dir.
+manifest() { (cd "$1" && find . -path ./.sync -prune -o -type f -print0 | sort -z | xargs -0r sha256sum); }
+changed() {
+	local d="$1"
+	[[ -f "$d/.sync/manifest" ]] || return 0
+	diff <(cat "$d/.sync/manifest") <(manifest "$d") | sed -n 's/^> [0-9a-f]*  \.\///p' || true
+}
+
+cmd_pull() {
+	local url="" all=0 force=0
+	for a in "$@"; do case "$a" in --all) all=1 ;; --force) force=1 ;; *) url="$a" ;; esac; done
+	[[ -n "$url" ]] || usage
+	local d; d="$(dir_of "$url")"; mkdir -p "$d/.sync"
+	if ((!force)) && [[ -n "$(changed "$d")" ]]; then
+		die "unpushed local changes in $d (push them, or pull --force to discard):"$'\n'"$(changed "$d")"
+	fi
+	local scope='every published file except those under artifact-type/ (the type runtime)'
+	((all)) && scope='every published file'
+	local log="$d/.sync/pull.jsonl"
+	run_claude "$log" "$d" "Artifact URL: $(clean_url "$url")
+1. Call the Artifact tool with action \"list_files\" for that URL.
+2. If it lists published files, call the Artifact tool with action \"read\" for that URL, passing as \`paths\` $scope. Otherwise call action \"read\" with no paths. Do not pass out_dir.
+Reply only with where the content was saved."
+	local out src html
+	out="$(tool_results "$log")"
+	src="$(grep -oP 'Files saved under "\K[^"]+' <<<"$out" | tail -1 || true)"
+	if [[ -z "$src" ]]; then
+		# Single-page artifact: the read either saves the raw page to a file or returns it inline.
+		src="$d/.sync/page"; rm -rf "$src"; mkdir -p "$src"
+		html="$(grep -oP 'raw HTML saved to \K\S+\.html' <<<"$out" | tail -1 || true)"
+		if [[ -n "$html" && -f "$html" ]]; then
+			cp "$html" "$src/index.html"
+		else
+			perl -0ne 'print $2 if /^<([\w-]*artifact-html)>\n(.*?)\n?<\/\1>$/ms' <<<"$out" >"$src/index.html"
+			[[ -s "$src/index.html" ]] || die "pull failed; session log: $log"$'\n'"$(final_text "$log")"
+		fi
+		# Reads wrap a stored page in the service's viewer shell; keep only what was published.
+		perl -0pi -e 's/\A<!doctype html><html><head><meta charset=utf8><meta name=viewport [^\n]*<\/style><\/head><body>\n(.*?)\n?<\/body><\/html>\n?\z/$1/s' "$src/index.html"
+	fi
+	[[ -d "$src" ]] || die "pull failed; session log: $log"$'\n'"$(final_text "$log")"
+	rsync -a --delete --exclude=/.sync "$src/" "$d/"
+	grep -oP '\(version \K[^)]+' <<<"$out" | head -1 >"$d/.sync/version" || true
+	printf '%s\n' "$(clean_url "$url")" >"$d/.sync/url"
+	manifest "$d" >"$d/.sync/manifest"
+	echo "$d"
+}
+
+cmd_push() {
+	local url="${1:-}"; [[ -n "$url" ]] || usage; shift
+	local d; d="$(dir_of "$url")"
+	[[ -f "$d/.sync/manifest" ]] || die "nothing pulled for $url"
+	local files=("$@")
+	((${#files[@]})) || mapfile -t files < <(changed "$d")
+	((${#files[@]})) || { echo "nothing to push"; return 0; }
+	local f; for f in "${files[@]}"; do [[ -f "$d/$f" ]] || die "no such file: $d/$f"; done
+	local log="$d/.sync/push.jsonl"
+	run_claude "$log" "$d" "Artifact URL: $(clean_url "$url")
+First call the Artifact tool with action \"read\" for that URL. Then publish a new version of it with the Artifact tool. Replace exactly these published files with the content of the local files at the same relative path (cwd is the artifact folder), and change nothing else:
+$(printf -- '- %s\n' "${files[@]}")
+If the publish is refused because the artifact changed since it was read, stop and say so.
+End your reply with one line: \"PUSHED <new version>\" on success, otherwise \"FAILED: <reason>\"." \
+		--add-dir "$d"
+	local reply; reply="$(final_text "$log")"
+	echo "$reply"
+	grep -q '^PUSHED' <<<"$reply" || die "push failed; session log: $log"
+	manifest "$d" >"$d/.sync/manifest"
+}
+
+cmd_do() {
+	local url="" d
+	if (($# >= 2)); then url="$1"; shift; fi
+	(($# == 1)) || usage
+	if [[ -n "$url" ]]; then d="$(dir_of "$url")"; else d="$CACHE_ROOT/_scratch"; fi
+	mkdir -p "$d/.sync"
+	local log="$d/.sync/do.jsonl" prompt="$1"
+	[[ -n "$url" ]] && prompt="Artifact URL: $(clean_url "$url")"$'\n'"$prompt"
+	run_claude "$log" "$d" "$prompt" --add-dir "$d"
+	final_text "$log"
+	failed "$log" && die "session failed; log: $log"
+	return 0
+}
+
+(($#)) || usage
+cmd="$1"; shift
+case "$cmd" in
+	pull) cmd_pull "$@" ;;
+	push) cmd_push "$@" ;;
+	status) [[ $# -eq 1 ]] || usage; changed "$(dir_of "$1")" ;;
+	dir) [[ $# -eq 1 ]] || usage; dir_of "$1"; echo ;;
+	do) cmd_do "$@" ;;
+	*) usage ;;
+esac
