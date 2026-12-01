@@ -4,8 +4,9 @@ updates:
   - package-ecosystem: nix
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
       time: "03:00"
+      day: sunday
       timezone: Europe/Paris
     groups:
       flake-inputs:
