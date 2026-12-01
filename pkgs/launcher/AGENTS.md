@@ -97,7 +97,12 @@ An `Item`:
 ```
 
 The first action is Enter's. `key` names the panel's binding: `Return`, `Alt+Return`,
-`Ctrl+Return`, `Shift+Delete`, `Ctrl+R`, or none (actions menu only, Ctrl+K).
+`Ctrl+Return`, `Shift+Delete`, `Ctrl+R`, `Alt+C`, or none (actions menu only, Ctrl+K).
+
+An action may carry `menu`, a list of actions: picking it in the menu, or pressing its key, lists
+those instead (Escape or Backspace goes back), and the one picked there is what `activate`
+names; the action holding the menu is not one `activate` takes. An action may carry `color`, a
+dot before its label.
 
 `icon.kind` is `name` (an icon theme name, resolved by the panel), `path` (an absolute file),
 `url` (http(s) or data:), `emoji` (the text itself), `glyph` (a `Config.glyph` key) or `none`.
@@ -161,7 +166,8 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
   passed as `--share-id=…`: Proton's base64url ids can start with `-`, which pass-cli takes for
   a flag.
 - Sessions: two `zellij list-sessions` merged (one listing can leave a live session out), in
-  zellij-sessions' order, with its colours.
+  zellij-sessions' order, with its colours; a session's Colour submenu (Alt+C) lists the palette,
+  and picking one sets it in the registry.
 - Files: `ignore`'s parallel walker, published in batches, kept 5 minutes, dropped 10 minutes
   after the panel left the mode.
 - Power: `systemctl suspend|hibernate|reboot|poweroff`, waited for (`Outcome::Wait`), so

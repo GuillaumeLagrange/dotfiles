@@ -89,6 +89,36 @@ impl Sessions {
             .collect();
         state.entries = Arc::new(entries);
     }
+
+    /// Sets the session's colour in zellij-sessions' registry, which recolours its zellij,
+    /// niri border and bar dot, and shows the new one on its row at once.
+    fn set_color(&self, name: &str, swatch: &str) -> Outcome {
+        let color = Store::from_env().update(|registry, palette| {
+            if !registry.set_color(name, swatch, palette) {
+                return None;
+            }
+            registry.swatch(name, palette).map(|s| s.color.clone())
+        });
+        let color = match color {
+            Ok(Some(color)) => color,
+            Ok(None) => return Outcome::Error(format!("no colour {swatch}")),
+            Err(err) => return Outcome::Error(format!("Could not recolour {name}: {err}")),
+        };
+        let mut state = self.state.lock().unwrap();
+        let entries: Vec<Entry> = state
+            .entries
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                if e.id == name {
+                    e.color = Some(color.clone());
+                }
+                e
+            })
+            .collect();
+        state.entries = Arc::new(entries);
+        Outcome::Stay
+    }
 }
 
 fn valid_name(name: &str) -> bool {
@@ -192,7 +222,10 @@ impl Source for Sessions {
                 });
                 Outcome::Stay
             }
-            other => Outcome::Error(format!("unknown action {other}")),
+            other => match other.strip_prefix("color:") {
+                Some(swatch) => self.set_color(name, swatch),
+                None => Outcome::Error(format!("unknown action {other}")),
+            },
         }
     }
 }
@@ -236,6 +269,24 @@ fn listing() -> Result<Vec<Listed>> {
 fn entries(listed: Vec<Listed>, store: &Store, actions: &Arc<[Action]>) -> Vec<Entry> {
     let registry = store.load();
     let palette = store.palette();
+    let actions: Arc<[Action]> = if palette.is_empty() {
+        actions.clone()
+    } else {
+        let mut colors = Action::new("color", "Colour", Some("Alt+C"));
+        colors.menu = palette
+            .iter()
+            .map(|swatch| {
+                let mut label = swatch.name.clone();
+                if let Some(first) = label.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                let mut action = Action::new(&format!("color:{}", swatch.name), &label, None);
+                action.color = Some(swatch.color.clone());
+                action
+            })
+            .collect();
+        actions.iter().cloned().chain([colors]).collect()
+    };
     let exited: BTreeSet<String> = listed
         .iter()
         .filter(|l| l.exited)
@@ -418,5 +469,46 @@ esac
         assert!(fx
             .log("zellij")
             .contains(&"delete-session --force old".to_owned()));
+    }
+
+    #[test]
+    fn the_colour_submenu_lists_the_palette_and_sets_the_picked_one() {
+        let fx = fixture();
+        let mut source = opened(&fx);
+        let color = |source: &Sessions| {
+            source
+                .entries()
+                .iter()
+                .find(|e| e.id == "work")
+                .and_then(|e| e.color.clone())
+        };
+        let entries = source.entries();
+        let menu = &entries[0].actions.last().unwrap().menu;
+        let listed: Vec<(&str, &str, Option<&str>)> = menu
+            .iter()
+            .map(|a| (a.id.as_str(), a.label.as_str(), a.color.as_deref()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("color:red", "Red", Some("#ff0000")),
+                ("color:blue", "Blue", Some("#0000ff")),
+            ]
+        );
+        assert_eq!(
+            source.activate("work", "color:blue", &fx.ctx),
+            Outcome::Stay
+        );
+        assert_eq!(color(&source).as_deref(), Some("#0000ff"));
+        let registry = Store::from_env().load();
+        assert_eq!(
+            registry.get("work").and_then(|e| e.color.as_deref()),
+            Some("blue")
+        );
+        assert!(matches!(
+            source.activate("work", "color:mauve", &fx.ctx),
+            Outcome::Error(_)
+        ));
+        assert_eq!(color(&source).as_deref(), Some("#0000ff"));
     }
 }

@@ -36,8 +36,10 @@ PanelWindow {
 
     property bool menuOpen: false
     property int menuCursor: 0
+    // The submenus entered, outermost first: the menu lists the last one's actions.
+    property var menuStack: []
     readonly property var menuActions: {
-        const actions = root.svc.current?.actions ?? [];
+        const actions = root.menuStack.length > 0 ? root.menuStack[root.menuStack.length - 1].menu : root.svc.current?.actions ?? [];
         const q = menuField.text.toLowerCase();
         return q === "" ? actions : actions.filter(a => a.label.toLowerCase().includes(q));
     }
@@ -74,7 +76,8 @@ PanelWindow {
             "Alt+Return": "Alt \u21b5",
             "Ctrl+Return": "Ctrl \u21b5",
             "Shift+Delete": "Shift Del",
-            "Ctrl+R": "Ctrl R"
+            "Ctrl+R": "Ctrl R",
+            "Alt+C": "Alt C"
         }[key] ?? key;
     }
 
@@ -86,13 +89,17 @@ PanelWindow {
             return "Shift+Delete";
         if (event.key === Qt.Key_R && mods === Qt.ControlModifier)
             return "Ctrl+R";
+        if (event.key === Qt.Key_C && mods === Qt.AltModifier)
+            return "Alt+C";
         return "";
     }
 
-    function openMenu(): void {
+    // `stack`: submenus to open the menu in, as a key bound to one does.
+    function openMenu(stack: var): void {
         if (!root.svc.current || (root.svc.current.actions ?? []).length === 0)
             return;
         menuField.text = "";
+        root.menuStack = stack;
         root.menuCursor = 0;
         root.menuOpen = true;
         menuField.forceActiveFocus();
@@ -103,8 +110,25 @@ PanelWindow {
         field.forceActiveFocus();
     }
 
+    // Back out of the innermost submenu, or close the menu from the top level.
+    function backMenu(): void {
+        if (root.menuStack.length === 0) {
+            root.closeMenu();
+            return;
+        }
+        menuField.text = "";
+        root.menuStack = root.menuStack.slice(0, -1);
+        root.menuCursor = 0;
+    }
+
     function runMenu(): void {
         const action = root.menuActions[root.menuCursor];
+        if (action && (action.menu ?? []).length > 0) {
+            menuField.text = "";
+            root.menuStack = root.menuStack.concat([action]);
+            root.menuCursor = 0;
+            return;
+        }
         const item = root.svc.current;
         root.closeMenu();
         if (action && item)
@@ -308,7 +332,10 @@ PanelWindow {
                                     root.svc.hide();
                                 event.accepted = true;
                             } else if (key !== "") {
-                                event.accepted = root.svc.activateKey(key);
+                                const sub = (root.svc.current?.actions ?? []).find(a => a.key === key && (a.menu ?? []).length > 0);
+                                if (sub)
+                                    root.openMenu([sub]);
+                                event.accepted = sub ? true : root.svc.activateKey(key);
                             } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
                                 root.svc.step(1);
                                 event.accepted = true;
@@ -322,7 +349,7 @@ PanelWindow {
                                 root.svc.step(1 - root.visibleRows);
                                 event.accepted = true;
                             } else if (ctrl && event.key === Qt.Key_K) {
-                                root.openMenu();
+                                root.openMenu([]);
                                 event.accepted = true;
                             } else if (ctrl && event.key === Qt.Key_U) {
                                 field.text = "";
@@ -857,9 +884,22 @@ PanelWindow {
                         radius: Theme.rowRadius
                         color: index === root.menuCursor ? Theme.alpha(root.accent, 0.18) : actionHover.hovered ? Theme.hoverFill : "transparent"
 
-                        Text {
+                        Rectangle {
+                            id: actionDot
+
+                            visible: !!modelData.color
                             anchors.left: parent.left
                             anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: modelData.color ?? "transparent"
+                        }
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: actionDot.visible ? 26 : 10
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
                             color: Theme.fg
@@ -871,7 +911,7 @@ PanelWindow {
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.key ? root.keyLabel(modelData.key) : ""
+                            text: (modelData.key ? root.keyLabel(modelData.key) : "") + ((modelData.menu ?? []).length > 0 ? "  \u203a" : "")
                             color: Theme.faint
                             font.family: Theme.ui
                             font.pixelSize: 10
@@ -913,7 +953,7 @@ PanelWindow {
                         anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         visible: menuField.text === ""
-                        text: "Search actions\u2026"
+                        text: root.menuStack.length > 0 ? `Search ${root.menuStack[root.menuStack.length - 1].label.toLowerCase()}\u2026` : "Search actions\u2026"
                         color: Theme.faint
                         font: menuField.font
                     }
@@ -929,7 +969,11 @@ PanelWindow {
                                 root.menuCursor = (root.menuCursor - 1 + n) % n;
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             root.runMenu();
-                        } else if (event.key === Qt.Key_Escape || (ctrl && event.key === Qt.Key_K)) {
+                        } else if (event.key === Qt.Key_Escape) {
+                            root.backMenu();
+                        } else if (event.key === Qt.Key_Backspace && menuField.text === "" && root.menuStack.length > 0) {
+                            root.backMenu();
+                        } else if (ctrl && event.key === Qt.Key_K) {
                             root.closeMenu();
                         } else {
                             return;

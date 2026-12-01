@@ -500,8 +500,9 @@ rising `seq` on every keystroke; results older than the ones shown, or for a
 mode since left, are dropped, and the daemon's unprompted re-sends carry the last
 seq so they pass. Matching, sources, the clipboard and every action live in the
 daemon, so the panel is a list it draws and keys it forwards: Enter, Alt+Enter,
-Ctrl+Enter, Shift+Delete and Ctrl+R run the row's action bound to that key,
-Ctrl+K lists them all, Ctrl+N/Ctrl+P (and the arrows) move the cursor, Tab cycles
+Ctrl+Enter, Shift+Delete, Ctrl+R and Alt+C run the row's action bound to that key,
+Ctrl+K lists them all (an action with a `menu` opens it as a submenu, as does its key; Escape or
+Backspace goes back), Ctrl+N/Ctrl+P (and the arrows) move the cursor, Tab cycles
 modes and `/name ` or `/short ` switches. Escape closes it, whatever the query (Ctrl+U clears
 that). The cursor sits on the first row, whatever
 the results bring, until it is moved by hand (keys or a click); from then it stays

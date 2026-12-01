@@ -247,7 +247,7 @@ impl Engine {
             return self.error(id, "that entry is gone");
         };
         let action = match action {
-            Some(action) if found.actions.iter().any(|a| a.id == action) => action,
+            Some(action) if Action::runs(&found.actions, &action) => action,
             Some(action) => return self.error(id, format!("no action {action}")),
             None => match found.actions.first() {
                 Some(first) => first.id.clone(),
@@ -481,11 +481,14 @@ mod tests {
     }
 
     fn actions() -> Arc<[Action]> {
+        let mut more = Action::new("more", "More", None);
+        more.menu = vec![Action::new("nested", "Nested", None)];
         Arc::from(vec![
             Action::new("open", "Open", Some("Return")),
             Action::new("delete", "Delete", Some("Shift+Delete")),
             Action::new("fail", "Fail", None),
             Action::new("wait", "Wait", None),
+            more,
         ])
     }
 
@@ -643,6 +646,16 @@ mod tests {
             action: Some("bogus".into()),
         });
         assert!(matches!(rig.next(), Event::Error { .. }));
+        rig.ask(Request::Activate {
+            id: "Firefox".into(),
+            action: Some("more".into()),
+        });
+        assert!(matches!(rig.next(), Event::Error { .. }));
+        rig.ask(Request::Activate {
+            id: "Firefox".into(),
+            action: Some("nested".into()),
+        });
+        assert_eq!(rig.next(), Event::Done { close: true });
         rig.ask(Request::Activate {
             id: "Files".into(),
             action: None,

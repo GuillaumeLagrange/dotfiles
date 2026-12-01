@@ -130,8 +130,14 @@ pub struct Action {
     pub id: String,
     pub label: String,
     /// The panel binding that runs it: `Return`, `Alt+Return`, `Ctrl+Return`, `Shift+Delete`,
-    /// `Ctrl+R`; none puts it in the actions menu (Ctrl+K) only.
+    /// `Ctrl+R`, `Alt+C`; none puts it in the actions menu (Ctrl+K) only.
     pub key: Option<String>,
+    /// A submenu: picking the action (or its key) lists these instead of running it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<Action>,
+    /// A dot before the label, "#rrggbb".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl Action {
@@ -140,7 +146,20 @@ impl Action {
             id: id.to_owned(),
             label: label.to_owned(),
             key: key.map(str::to_owned),
+            menu: Vec::new(),
+            color: None,
         }
+    }
+
+    /// Whether `id` is one of `actions` that runs, at any depth of their submenus.
+    pub fn runs(actions: &[Action], id: &str) -> bool {
+        actions.iter().any(|a| {
+            if a.menu.is_empty() {
+                a.id == id
+            } else {
+                Action::runs(&a.menu, id)
+            }
+        })
     }
 }
 

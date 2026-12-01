@@ -53,6 +53,10 @@ fn item(id: &str, title: &str, query: &str, preview: bool) -> Value {
             action("new-window", "New window", Some("Alt+Return")),
             action("terminal", "Run in terminal", Some("Ctrl+Return")),
             action("copy-path", "Copy path", None),
+            json!({ "id": "tag", "label": "Tag", "key": "Alt+C", "menu": [
+                { "id": "tag:red", "label": "Red", "key": null, "color": "#ff0000" },
+                { "id": "tag:blue", "label": "Blue", "key": null, "color": "#0000ff" },
+            ] }),
         ],
         "preview": preview,
     })
@@ -582,7 +586,7 @@ fn ctrl_k_lists_the_actions_and_runs_the_one_picked() {
     let st = s.wait_for_launcher("the actions menu", |st| st["menu"] == true);
     assert_eq!(
         st["menuActions"],
-        json!(["open", "new-window", "terminal", "copy-path"])
+        json!(["open", "new-window", "terminal", "copy-path", "tag"])
     );
     s.wtype(&["path"]);
     s.wait_for_launcher("the filtered menu", |st| {
@@ -595,6 +599,43 @@ fn ctrl_k_lists_the_actions_and_runs_the_one_picked() {
     assert_eq!(
         stub.ops("activate"),
         [json!({"op": "activate", "id": "alpha", "action": "copy-path"})]
+    );
+    assert_eq!(s.launcher()["menu"], false);
+}
+
+#[test]
+fn a_submenu_opens_from_the_menu_or_its_key_and_runs_the_picked_action() {
+    let Some((s, stub)) = start() else { return };
+    stub.stay();
+    open(&s, "apps");
+    ctrl(&s, "k");
+    s.wait_for_launcher("the actions menu", |st| st["menu"] == true);
+    s.wtype(&["tag"]);
+    s.wait_for_launcher("the filtered menu", |st| {
+        st["menuActions"] == json!(["tag"])
+    });
+    s.key("Return");
+    s.wait_for_launcher("the submenu", |st| {
+        st["menuActions"] == json!(["tag:red", "tag:blue"])
+    });
+    s.key("Escape");
+    s.wait_for_launcher("the top level again", |st| {
+        st["menu"] == true && st["menuActions"].as_array().unwrap().len() == 5
+    });
+    s.key("Escape");
+    s.wait_for_launcher("the menu closed", |st| st["menu"] == false);
+    s.wtype(&["-M", "alt", "-k", "c", "-m", "alt"]);
+    s.wait_for_launcher("the submenu from its key", |st| {
+        st["menu"] == true && st["menuActions"] == json!(["tag:red", "tag:blue"])
+    });
+    s.wtype(&["blue"]);
+    s.key("Return");
+    stub.wait_for(&s, "the activation", |r| {
+        r.iter().any(|r| r["op"] == "activate")
+    });
+    assert_eq!(
+        stub.ops("activate"),
+        [json!({"op": "activate", "id": "alpha", "action": "tag:blue"})]
     );
     assert_eq!(s.launcher()["menu"], false);
 }
