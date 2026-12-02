@@ -4,13 +4,23 @@ local utils = require('utils')
 vim.opt.hlsearch = true
 vim.keymap.set('n', '<Esc>', '<cmd>nohlsearch<cr>', { desc = 'Clear search highlight' })
 
--- Diagnostic keymaps
+-- Diagnostic keymaps; jump() no longer opens a float by itself, unlike the goto_* it replaced
+local function jump_diagnostic(count)
+  vim.diagnostic.jump({
+    count = count,
+    wrap = false,
+    on_jump = function(_, bufnr)
+      vim.diagnostic.open_float({ bufnr = bufnr, scope = 'cursor', focus = false })
+    end,
+  })
+end
+
 vim.keymap.set('n', '[d', function()
-  vim.diagnostic.jump({ count = -1, wrap = false })
+  jump_diagnostic(-1)
 end, { desc = 'Go to previous [D]iagnostic message' })
 
 vim.keymap.set('n', ']d', function()
-  vim.diagnostic.jump({ count = 1, wrap = false })
+  jump_diagnostic(1)
 end, { desc = 'Go to next [D]iagnostic message' })
 
 vim.keymap.set('n', '<leader>D', function()
