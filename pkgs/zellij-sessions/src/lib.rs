@@ -35,6 +35,14 @@ impl Swatch {
         Some((byte(0)?, byte(2)?, byte(4)?))
     }
 
+    /// The colour at half brightness, opaque: unlike an alpha, the wallpaper does not show through.
+    pub fn dimmed(&self) -> String {
+        match self.rgb() {
+            Some((r, g, b)) => format!("#{:02x}{:02x}{:02x}", r / 2, g / 2, b / 2),
+            None => self.color.clone(),
+        }
+    }
+
     pub fn theme(&self) -> String {
         format!("session-{}", self.name)
     }
@@ -344,10 +352,12 @@ fn niri_rules(registry: &Registry, palette: &[Swatch]) -> String {
             continue;
         };
         let title = format!("^{}( \\| |$)", regex_escape(&entry.name));
+        // The border replaces the focus ring: one line in the session's colour, brighter when focused.
         out.push_str(&format!(
-            "window-rule {{\n    match app-id=\"^(zellij-session|kitty)$\" title={}\n    border {{\n        on\n        width 2\n        active-color \"{c}\"\n        inactive-color \"{c}80\"\n    }}\n}}\n",
+            "window-rule {{\n    match app-id=\"^(zellij-session|kitty)$\" title={}\n    focus-ring {{\n        off\n    }}\n    border {{\n        on\n        width 2\n        active-color \"{}\"\n        inactive-color \"{}\"\n    }}\n}}\n",
             kdl_string(&title),
-            c = swatch.color,
+            swatch.color,
+            swatch.dimmed(),
         ));
     }
     out
