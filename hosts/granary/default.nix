@@ -9,6 +9,7 @@
       self.modules.nixos.encrypted-disk
       self.modules.nixos.secure-boot
       self.modules.nixos.work
+      self.modules.nixos.sandbox
       inputs.nixos-hardware.nixosModules.framework-intel-core-ultra-series3
       inputs.intel-lpmd.nixosModules.default
       ./hardware.nix

@@ -57,6 +57,7 @@
       niri-workspaces = final.callPackage ./niri-workspaces/package.nix { };
       omp-panel = final.callPackage ./omp-panel/package.nix (rust // { zellij = final.unstable.zellij; });
       reviews = final.callPackage ./reviews/package.nix (rust // { zellij = final.unstable.zellij; });
+      sbx = final.callPackage ./sbx/package.nix { };
       # The native messaging host of the TabCtl extension, through which the launcher lists tabs.
       tabctl = final.callPackage ./tabctl/package.nix { };
       wt = final.callPackage ./wt/package.nix (rust // { zellij = final.unstable.zellij; });
@@ -89,6 +90,7 @@
           niri-workspaces
           omp-panel
           reviews
+          sbx
           tabctl
           wt
           zellij-attach

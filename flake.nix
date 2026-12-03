@@ -65,6 +65,7 @@
         ./modules/laptop.nix
         ./modules/encrypted-disk.nix
         ./modules/secure-boot.nix
+        ./modules/sandbox.nix
         ./modules/stall-tracing
 
         # Homes: modules.homeManager.<name>, and homeConfigurations

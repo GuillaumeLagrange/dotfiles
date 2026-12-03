@@ -113,12 +113,12 @@ Rules:
 - A program I wrote is a package in `pkgs/`, `pkgs.<name>` everywhere through the overlay; modules only
   configure.
 
-| host         | NixOS groups                                            | home                                       |
-| ------------ | ------------------------------------------------------- | ------------------------------------------ |
-| `badlands`   | core desktop laptop secure-boot work                    | `work-laptop`                              |
-| `granary`    | core desktop laptop encrypted-disk secure-boot work     | `work-laptop` + `hosts/granary/easyeffects.nix` |
-| `snakewater` | core desktop encrypted-disk secure-boot                 | `personal-desktop` + `hosts/snakewater/easyeffects.nix` |
-| `gullywash`  | core                                                    | `server` + blue zellij accent              |
+| host         | NixOS groups                                                | home                                       |
+| ------------ | ----------------------------------------------------------- | ------------------------------------------ |
+| `badlands`   | core desktop laptop secure-boot work                        | `work-laptop`                              |
+| `granary`    | core desktop laptop encrypted-disk secure-boot work sandbox | `work-laptop` + `hosts/granary/easyeffects.nix` |
+| `snakewater` | core desktop encrypted-disk secure-boot                     | `personal-desktop` + `hosts/snakewater/easyeffects.nix` |
+| `gullywash`  | core                                                        | `server` + blue zellij accent              |
 
 | home               | home-manager groups                   | standalone output |
 | ------------------ | ------------------------------------- | ----------------- |
@@ -263,6 +263,15 @@ the launcher's PR mode and 1Password items, 1Password autostart and the bar's PR
 Lid, battery and fingerprint reader (with the sudo PAM rules); the TPM-unlocked LUKS + btrfs swapfile layout
 of granary and snakewater; lanzaboote.
 
+#### `sandbox`
+
+Incus (NixOS side only) for running untrusted code in throwaway VMs, through `sbx` (`pkgs/sbx/`). Its preseed
+declares the `sbx` profile (4 CPUs, 8 GiB, 30 GiB disk) and the `sbxbr0` bridge (IPv4 only, port isolation
+between VMs). The `sbx` nftables table lets the VMs reach the internet only (no RFC 1918, CGNAT/Tailscale or
+link-local address), the firewall lets them reach the host's DHCP and DNS only, and Docker's
+`ip-forward-no-drop` keeps its FORWARD policy from cutting them off. `incus-admin` is root-equivalent, like
+`docker`.
+
 #### `stall-tracing`
 
 Imported by no host since the ttm fix below; add `self.modules.nixos.stall-tracing` to a host to record again.
@@ -341,6 +350,11 @@ devices (`quickshell/virtual-devices.patch`).
   `tests/review.rs` drives `reviews open` headless against real git, wt and zellij, in a fixture with its own
   `XDG_RUNTIME_DIR`, stubbing `zellij-attach`, `notify-send` and `gh`, in the package's build (wt from
   `WT_BIN`, the package; locally built from `pkgs/wt/`).
+- `sbx/`: throwaway Incus VMs for untrusted code (`sbx pr owner/repo N`, `sbx pr <PR URL>`, `sbx repo URL
+  [ref]`, `sbx new`, each with `-t tool,...` and `-- cmd`; `ls`, `sh`, `get`, `rm [-a]`). Each is ephemeral
+  (stopping deletes it), on the `sandbox` group's profile, with the code in `/work`. `SBX_TOKEN` reaches
+  private repos as a per-command git header, never written in the VM. Toolchains are shell scripts run as
+  root in the VM: `pkgs/sbx/toolchains/<name>.sh`, or `~/.config/sbx/toolchains/<name>.sh` first.
 - `launcher/`: the launcher's daemon (see the desktop group above and its AGENTS.md)
 - `tabctl/`: TabCtl's CLI and native messaging host (slastra/tabctl), which the launcher's browser mode reads
 - `niri-state/`: the niri IPC tap the bar reads its layout model from (see its AGENTS.md)
