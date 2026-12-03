@@ -5,8 +5,8 @@ in
 {
   _class = "nixos";
 
-  # A headless server cannot answer a refused import at boot.
-  boot.zfs.forceImportRoot = true;
+  # No root pool (/ is ext4): tank is imported after boot, so force-importing guards nothing.
+  boot.zfs.forceImportRoot = false;
 
   # ARC limited to 4GB, 25% of the RAM.
   boot.kernelParams = [ "zfs.zfs_arc_max=4294967296" ];

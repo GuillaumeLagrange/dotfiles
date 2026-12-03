@@ -3,7 +3,6 @@
   flake.modules.nixos.encrypted-disk =
     { pkgs, ... }:
     {
-      boot.initrd.systemd.enable = true;
       boot.initrd.luks.devices."enc" = {
         allowDiscards = true;
         bypassWorkqueues = true;

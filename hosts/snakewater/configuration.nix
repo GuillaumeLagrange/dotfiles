@@ -85,19 +85,14 @@
     HandlePowerKey = "suspend";
     UserStopDelaySec = 0;
   };
-  systemd.user.extraConfig = "DefaultTimeoutStopSec=10s";
+  systemd.user.settings.Manager.DefaultTimeoutStopSec = "10s";
 
   services.udev.extraRules = ''
     ATTRS{name}=="*Wireless Controller Touchpad", ENV{LIBINPUT_IGNORE_DEVICE}="1"
   '';
 
   programs.steam = {
-    # FIXME(26.11): drop `package` and uncomment `extest.enable`; 26.05's module preloads the
-    # i686 extest, which the 64-bit client ignores (fixed by NixOS/nixpkgs#587752, not backported).
-    # extest.enable = true;
-    package = pkgs.steam.override {
-      extraEnv.LD_PRELOAD = "${pkgs.extest}/lib/libextest.so";
-    };
+    extest.enable = true;
     extraPackages = [ pkgs.libsecret ];
   };
 
@@ -135,9 +130,9 @@
     lutris
   ];
 
-  services.avahi.publish = {
-    enable = true;
-    addresses = true;
+  services.avahi.settings.publish = {
+    disable-publishing = false;
+    publish-addresses = true;
   };
 
   services.openssh = {

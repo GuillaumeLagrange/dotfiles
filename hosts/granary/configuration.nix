@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 {
   _class = "nixos";
 
@@ -12,15 +12,15 @@
     "kvm.enable_virt_at_load=0"
   ];
 
-  services.intel-lpmd = {
-    enable = true;
-    config.pantherLake = true;
-  };
+  # nixpkgs' module ships every platform file (Panther Lake's is M204) and lets the daemon pick.
+  services.intel-lpmd.enable = true;
+  systemd.services.intel_lpmd.serviceConfig.ExecStartPost =
+    "${lib.getExe' pkgs.intel-lpmd "intel_lpmd_control"} AUTO";
 
   services.logind.settings.Login = {
     UserStopDelaySec = 0;
   };
-  systemd.user.extraConfig = "DefaultTimeoutStopSec=10s";
+  systemd.user.settings.Manager.DefaultTimeoutStopSec = "10s";
 
   hardware.graphics.extraPackages = with pkgs; [
     intel-media-driver

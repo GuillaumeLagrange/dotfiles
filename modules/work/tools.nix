@@ -52,7 +52,7 @@ in
       # Its config (~/.config/wt/config.toml) names private repos, so it is not in here.
       wt
     ]
-    ++ lib.optionals stdenv.isLinux [
+    ++ lib.optionals stdenv.hostPlatform.isLinux [
       (writeShellScriptBin "valgrind" ''
         RUSTUP_FORCE_ARG0=cargo exec "${vgbasedir}/vg-in-place" "$@"
       '')

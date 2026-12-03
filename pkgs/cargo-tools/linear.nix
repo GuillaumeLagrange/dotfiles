@@ -25,7 +25,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   doCheck = false;
   nativeBuildInputs = [ makeWrapper ];
   # Reads its key through secret-tool, which a systemd unit's PATH lacks.
-  postInstall = lib.optionalString stdenv.isLinux ''
+  postInstall = lib.optionalString stdenv.hostPlatform.isLinux ''
     wrapProgram $out/bin/linear --prefix PATH : ${lib.makeBinPath [ libsecret ]}
   '';
   meta.mainProgram = "linear";

@@ -10,10 +10,8 @@
       self.modules.nixos.secure-boot
       self.modules.nixos.work
       inputs.nixos-hardware.nixosModules.framework-intel-core-ultra-series3
-      inputs.intel-lpmd.nixosModules.default
       ./hardware.nix
       ./configuration.nix
-      ./btintel-pcie.nix
       ./caffeine.nix
       ./fingerprint-led.nix
       ./keylightd.nix

@@ -24,7 +24,7 @@
         "docker"
         "rust"
       ]
-      ++ lib.optionals pkgs.stdenv.isLinux [ "systemd" ];
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "systemd" ];
     };
 
     initContent = lib.mkMerge [

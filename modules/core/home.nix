@@ -16,7 +16,7 @@
     NH_FLAKE = "$HOME/dotfiles";
   };
 
-  xdg = lib.mkIf pkgs.stdenv.isLinux {
+  xdg = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     userDirs = {
       enable = true;
       download = "${config.home.homeDirectory}/downloads";

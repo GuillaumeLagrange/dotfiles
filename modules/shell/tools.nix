@@ -53,7 +53,7 @@ in
 
       yubikey-manager
     ]
-    ++ lib.optionals stdenv.isLinux [
+    ++ lib.optionals stdenv.hostPlatform.isLinux [
       killall
       pciutils
       usbutils
@@ -103,9 +103,9 @@ in
         }
       ))
     ]
-    ++ lib.optionals stdenv.isLinux [ rustupRepatch ];
+    ++ lib.optionals stdenv.hostPlatform.isLinux [ rustupRepatch ];
 
-  home.activation.rustupRepatch = lib.mkIf pkgs.stdenv.isLinux (
+  home.activation.rustupRepatch = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (
     lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       run ${rustupRepatch}/bin/rustup-repatch
     ''
@@ -116,7 +116,7 @@ in
       source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/dotfiles/nvim";
     };
 
-    "clangd/config.yaml" = lib.mkIf pkgs.stdenv.isLinux (
+    "clangd/config.yaml" = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (
       let
         cpu = pkgs.stdenv.hostPlatform.parsed.cpu.name;
         bpfArch =
@@ -176,7 +176,7 @@ in
     dc = "docker-compose";
     tarc = "tar -czf";
   }
-  // lib.optionalAttrs pkgs.stdenv.isLinux {
+  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     nfu = "nix flake update && nh os switch -a && gcam 'chore: update flake' ";
     scu = "systemctl --user";
     sc = "sudo systemctl";
@@ -264,8 +264,10 @@ in
     in
     {
       enable = true;
-      changeDirWidgetCommand = fd "d";
-      fileWidgetCommand = fd "f";
+      changeDirWidget.command = fd "d";
+      fileWidget.command = fd "f";
+      # Atuin owns Ctrl-R.
+      historyWidget.command = "";
     };
 
   programs.atuin = {
