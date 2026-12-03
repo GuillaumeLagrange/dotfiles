@@ -129,6 +129,13 @@ impl Fake {
             .unwrap()
             .push(format!("CloseTabs({ids:?})"));
     }
+
+    fn navigate_tab(&self, tab_id: i32, url: String) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("NavigateTab({tab_id}, {url})"));
+    }
 }
 
 /// A TabCtl instance (`dev.slastra.TabCtl.<instance>`) on the private bus.
@@ -611,6 +618,43 @@ fn opening_a_bookmark_runs_firefox_and_copy_copies() {
         handles.copies()[0].text(),
         Some("https://mail.example.org/inbox")
     );
+}
+
+#[test]
+fn a_bookmark_opens_in_the_new_tab_in_sight() {
+    let env = Env::new();
+    let (ini, profile) = Profile::new(&env.path().join("ff"));
+    let bus = DBus::start(env.path());
+    // Two active new tabs would leave a bare window title ambiguous.
+    let mut tabs: Vec<Row> = fixture_tabs().into_iter().filter(|t| t.1 != 30).collect();
+    tabs.push(row(3, 40, "New Tab", "about:newtab", 0, true, false, ""));
+    let service = Service::start(&bus, "Firefox", tabs);
+    let (ctx, handles) = env.ctx(&[ini]);
+    let mut source = Browser::new(&ctx, bus.bus()).unwrap();
+    wait(&handles, || source.entries().len() == 6);
+    let id = format!("bm:{}:22", hash_of(&profile.dir));
+    let spawned = || {
+        env.niri_calls()
+            .iter()
+            .any(|c| c.contains("spawn -- /opt/firefox --new-tab"))
+    };
+
+    // Firefox may leave a new tab's window title bare.
+    env.windows(r#"[{"id":9,"title":"Mozilla Firefox","app_id":"firefox","is_focused":true}]"#);
+    assert_eq!(source.activate(&id, "open", &ctx), Outcome::Close);
+    wait(&handles, || !service.calls().is_empty());
+    assert_eq!(
+        service.calls(),
+        ["NavigateTab(40, https://mail.example.org/inbox)"]
+    );
+    assert!(!spawned());
+
+    env.windows(
+        r#"[{"id":7,"title":"Docs — Mozilla Firefox","app_id":"firefox","is_focused":true}]"#,
+    );
+    assert_eq!(source.activate(&id, "open", &ctx), Outcome::Close);
+    wait(&handles, spawned);
+    assert_eq!(service.calls().len(), 1);
 }
 
 #[test]

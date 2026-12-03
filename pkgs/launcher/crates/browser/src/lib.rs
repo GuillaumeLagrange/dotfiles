@@ -302,7 +302,25 @@ impl Source for Browser {
         }
         if let Some(b) = self.bookmark(id) {
             return match action {
-                "open" => ctx.spawn(&[self.firefox.clone(), "--new-tab".into(), b.url]),
+                "open" => {
+                    let new_tab = [self.firefox.clone(), "--new-tab".into(), b.url.clone()];
+                    let Some(conn) = self.watcher.conn() else {
+                        return ctx.spawn(&new_tab);
+                    };
+                    let tabs = self.state.lock().unwrap().tabs.clone();
+                    let ctx = ctx.clone();
+                    // A new tab in sight takes the page; anything else gets a tab of its own.
+                    thread::spawn(move || {
+                        let navigated = tabs::focused_new_tab(&tabs)
+                            .is_some_and(|t| tabs::navigate(&conn, &t, &b.url).is_ok());
+                        if !navigated {
+                            if let Outcome::Error(err) = ctx.spawn(&new_tab) {
+                                ctx.notify("Browser", &err);
+                            }
+                        }
+                    });
+                    Outcome::Close
+                }
                 "copy-url" => {
                     ctx.clipboard.copy_text(&b.url);
                     Outcome::Close

@@ -152,7 +152,9 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
   read one `<annotation>` per line as CLDR lays them out.
 - Browser: TabCtl's D-Bus instances (`dev.slastra.TabCtl.Firefox`, `…Firefox2`, one per
   profile), re-pulled on `TabsUpdated`; switching a tab then focuses the Firefox window whose
-  title starts with the tab's, since Wayland compositors ignore Firefox's own request. Bookmarks
+  title starts with the tab's, since Wayland compositors ignore Firefox's own request. Opening a
+  bookmark loads it in the focused Firefox window's tab when that is a new tab (`NavigateTab`),
+  else in a new tab. Bookmarks
   from a copy of each profile's `places.sqlite` (and its WAL), refreshed when one changed. When
   the rows span several profiles, each names its own (right-aligned): a profile's name is the
   new profile manager's (`Profile Groups/<StoreID>.sqlite`, read from a copy), else

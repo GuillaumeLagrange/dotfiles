@@ -280,6 +280,41 @@ pub(crate) fn switch(conn: &Connection, tab: &Tab) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The tab the focused Firefox window shows, when it is a new tab. A window titled after no
+/// active tab shows a bare title: it is then the only active new tab, if there is one.
+pub(crate) fn focused_new_tab(tabs: &[Tab]) -> Option<Tab> {
+    let windows = niri::windows().ok()?;
+    let window = windows.iter().find(|w| w.is_focused && is_firefox(w))?;
+    let title = window.title.as_deref().unwrap_or_default();
+    let active = || tabs.iter().filter(|t| t.active);
+    let shown: Vec<&Tab> = active().filter(|t| shows(title, &t.title)).collect();
+    let tab = match shown[..] {
+        [tab] => tab,
+        [] => match active().filter(|t| is_new(t)).collect::<Vec<_>>()[..] {
+            [tab] => tab,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    is_new(tab).then(|| tab.clone())
+}
+
+fn is_new(tab: &Tab) -> bool {
+    ["about:newtab", "about:home", "about:blank"].contains(&tab.url.as_str())
+}
+
+/// Loads `url` in `tab`, in place.
+pub(crate) fn navigate(conn: &Connection, tab: &Tab, url: &str) -> anyhow::Result<()> {
+    conn.call_method(
+        Some(tab.bus_name().as_str()),
+        object_path(&tab.instance).as_str(),
+        Some(IFACE),
+        "NavigateTab",
+        &(tab.id, url),
+    )?;
+    Ok(())
+}
+
 pub(crate) fn close(conn: &Connection, tab: &Tab) -> anyhow::Result<()> {
     conn.call_method(
         Some(tab.bus_name().as_str()),
