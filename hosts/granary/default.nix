@@ -13,7 +13,8 @@
       ./hardware.nix
       ./configuration.nix
       ./caffeine.nix
-      ./fingerprint-led.nix
+      # Resting out removing this as probable buggy behavior cause
+      # ./fingerprint-led.nix
       ./keylightd.nix
       ./ttm-reclaim.nix
       {

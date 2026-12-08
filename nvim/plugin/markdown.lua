@@ -1,5 +1,6 @@
 vim.pack.add({
   'https://github.com/brianhuster/live-preview.nvim',
+  'https://github.com/MeanderingProgrammer/render-markdown.nvim',
 })
 
 -- The plugin silently ignores EADDRINUSE, so a second nvim on the default port
@@ -11,6 +12,12 @@ local function free_port()
   tcp:close()
   return port
 end
+
+require('render-markdown').setup({
+  completions = { lsp = { enabled = true } },
+})
+
+vim.keymap.set('n', '<leader>ur', '<CMD>RenderMarkdown toggle<CR>', { desc = 'RenderMarkdown toggle' })
 
 require('livepreview.config').set({
   -- Serve from the file's directory so relative images/links resolve.
