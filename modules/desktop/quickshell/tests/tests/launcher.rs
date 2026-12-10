@@ -27,6 +27,8 @@ struct State {
     held: Vec<Value>,
     /// Activations are answered with `working` saying this, their end left to `finish`.
     work: Option<String>,
+    /// While set, `passwords` is locked behind this PIN.
+    pin: Option<String>,
 }
 
 struct Stub {
@@ -135,7 +137,15 @@ fn at_top(st: &Value, cursor: &str) -> bool {
 fn results(seq: u64, mode: &str, query: &str, items: Vec<Value>) -> Value {
     json!({
         "type": "results", "seq": seq, "mode": mode, "query": query,
-        "total": items.len(), "status": null, "items": items,
+        "total": items.len(), "status": null, "prompt": null, "items": items,
+    })
+}
+
+/// A locked mode's results: no rows, a prompt.
+fn prompted(seq: u64, mode: &str, status: Value) -> Value {
+    json!({
+        "type": "results", "seq": seq, "mode": mode, "query": "",
+        "total": 0, "status": status, "prompt": "PIN", "items": [],
     })
 }
 
@@ -151,7 +161,11 @@ fn answer(state: &mut State, req: &Value) {
             state.mode = req["mode"].as_str().unwrap().into();
             state.query.clear();
             state.seq = 0;
-            let ev = results(0, &state.mode, "", items(&state.mode, ""));
+            let ev = if state.mode == "passwords" && state.pin.is_some() {
+                prompted(0, &state.mode, Value::Null)
+            } else {
+                results(0, &state.mode, "", items(&state.mode, ""))
+            };
             send(state, &ev);
         }
         "query" => {
@@ -181,6 +195,20 @@ fn answer(state: &mut State, req: &Value) {
             let ev = match &state.work {
                 Some(text) => json!({ "type": "working", "text": text }),
                 None => json!({ "type": "done", "close": !state.stay }),
+            };
+            send(state, &ev);
+        }
+        "unlock" => {
+            let right = state.pin.as_deref() == req["secret"].as_str();
+            if right {
+                state.pin = None;
+            }
+            send(state, &json!({ "type": "done", "close": false }));
+            let (seq, mode, query) = (state.seq, state.mode.clone(), state.query.clone());
+            let ev = if right {
+                results(seq, &mode, &query, items(&mode, &query))
+            } else {
+                prompted(seq, &mode, json!({ "kind": "error", "text": "Wrong PIN" }))
             };
             send(state, &ev);
         }
@@ -293,6 +321,10 @@ impl Stub {
 
     fn work(&self, text: &str) {
         self.state.lock().unwrap().work = Some(text.into());
+    }
+
+    fn lock(&self, pin: &str) {
+        self.state.lock().unwrap().pin = Some(pin.into());
     }
 
     /// Ends the work of the last activation: `done`, or its error.
@@ -548,6 +580,55 @@ fn escape_closes_the_panel_even_with_a_query() {
     s.key("Escape");
     s.wait_for_launcher("the panel to close", |st| st["open"] == false);
     stub.wait_for(&s, "close", |r| r.iter().any(|r| r["op"] == "close"));
+}
+
+#[test]
+fn a_locked_mode_masks_the_field_and_sends_what_is_typed_on_enter() {
+    let Some((s, stub)) = start() else { return };
+    stub.lock("2468");
+    s.wait_for_launcher("the daemon's hello", |st| {
+        st["connected"] == true && !st["modes"].as_array().unwrap().is_empty()
+    });
+    s.ipc_args("launcher", "open", &["passwords"]);
+    s.wait_for_launcher("the prompt", |st| {
+        st["open"] == true && st["focused"] == true && st["prompt"] == "PIN" && st["masked"] == true
+    });
+    s.wtype(&["1357"]);
+    s.wait_for_launcher("the typed PIN", |st| st["field"] == "1357");
+    s.key("Return");
+    s.wait_for_launcher("the wrong PIN said, the field emptied", |st| {
+        st["statusLine"] == "Wrong PIN" && st["field"] == "" && st["prompt"] == "PIN"
+    });
+
+    // Half a PIN does not follow into the next mode, where it would show.
+    s.wtype(&["99"]);
+    s.wait_for_launcher("the typed digits", |st| st["field"] == "99");
+    s.key("Tab");
+    s.wait_for_launcher("the next mode, its field empty", |st| {
+        st["mode"] == "clipboard" && st["field"] == "" && st["masked"] == false
+    });
+
+    s.ipc_args("launcher", "open", &["passwords"]);
+    s.wait_for_launcher("the prompt again", |st| {
+        st["mode"] == "passwords" && st["prompt"] == "PIN"
+    });
+    s.wtype(&["2468"]);
+    s.wait_for_launcher("the typed PIN", |st| st["field"] == "2468");
+    s.key("Return");
+    s.wait_for_launcher("the list", |st| {
+        st["prompt"] == "" && st["masked"] == false && st["field"] == "" && !ids(st).is_empty()
+    });
+    assert!(
+        stub.ops("query").is_empty(),
+        "nothing typed at a prompt is a query"
+    );
+    assert_eq!(
+        stub.ops("unlock"),
+        [
+            json!({"op": "unlock", "secret": "1357"}),
+            json!({"op": "unlock", "secret": "2468"})
+        ]
+    );
 }
 
 #[test]

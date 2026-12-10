@@ -52,6 +52,8 @@ PanelWindow {
     readonly property var probeList: root.list
     readonly property bool probeLoading: sweepTrack.shown
     readonly property string probeStatusLine: statusLine.message
+    readonly property bool probeMasked: field.echoMode === TextInput.Password
+    readonly property string probeField: field.text
 
     function htmlEscape(s: string): string {
         return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -195,6 +197,11 @@ PanelWindow {
         function onModeChanged(): void {
             root.menuOpen = false;
         }
+
+        // What was typed at a prompt never stays in the field, masked or not.
+        function onPromptChanged(): void {
+            field.text = "";
+        }
     }
 
     // A preview is asked for once the cursor rests on its row.
@@ -297,7 +304,7 @@ PanelWindow {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: field.text === ""
-                        text: `Search ${root.svc.modeInfo.title.toLowerCase()}\u2026   / for modes`
+                        text: root.svc.prompt !== "" ? root.svc.prompt : `Search ${root.svc.modeInfo.title.toLowerCase()}\u2026   / for modes`
                         color: Theme.faint
                         font.family: Theme.ui
                         font.pixelSize: 16
@@ -320,6 +327,7 @@ PanelWindow {
                         font.family: Theme.ui
                         font.pixelSize: 16
                         clip: true
+                        echoMode: root.svc.prompt !== "" ? TextInput.Password : TextInput.Normal
 
                         onTextChanged: root.svc.setQuery(field.text)
 
@@ -330,6 +338,10 @@ PanelWindow {
                             if (root.svc.working !== "") {
                                 if (event.key === Qt.Key_Escape)
                                     root.svc.hide();
+                                event.accepted = true;
+                            } else if (root.svc.prompt !== "" && key === "Return") {
+                                root.svc.unlock(field.text);
+                                field.text = "";
                                 event.accepted = true;
                             } else if (key !== "") {
                                 const sub = (root.svc.current?.actions ?? []).find(a => a.key === key && (a.menu ?? []).length > 0);
@@ -637,11 +649,19 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.horizontalCenter: parent.left
                 anchors.horizontalCenterOffset: 8 + listArea.listWidth / 2
-                visible: root.svc.items.length === 0 && !root.svc.busy
+                visible: root.svc.items.length === 0 && !root.svc.busy && root.svc.prompt === ""
                 text: root.svc.connected ? "No results" : ""
                 color: Theme.faint
                 font.family: Theme.ui
                 font.pixelSize: 13
+            }
+
+            Glyph {
+                anchors.centerIn: parent
+                visible: root.svc.prompt !== ""
+                text: Config.glyph.lock
+                color: Theme.faint
+                size: 40
             }
 
             // The preview of the row under the cursor.

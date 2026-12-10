@@ -224,8 +224,10 @@ side.
   the bar over a daemon (the `launcher` user service, config in `~/.config/launcher/config.json`) that holds
   the sources, fzf-style matching (nucleo) and the clipboard history; see `pkgs/launcher/AGENTS.md`. Mod+D
   apps, Mod+S/Mod+Shift+D windows, Mod+V clipboard, Mod+E emoji, Mod+O Firefox tabs then bookmarks, Mod+G
-  passwords (Proton Pass through `pass-cli`, which needs one `pass-cli login`; 1Password through `op` on work
-  hosts), Mod+\ zellij sessions (zsm's picker: Enter focuses the session's window or opens one, Alt+Enter a
+  passwords (behind a PIN kept in the Secret Service, chosen on first use and asked again 5 minutes after the
+  panel left the mode; Proton Pass through `pass-cli`, which needs one `pass-cli login`; 1Password through
+  `op` on work hosts, listed only while `op` is let in without a prompt, else an "Unlock 1Password" row
+  prompts), Mod+\ zellij sessions (zsm's picker: Enter focuses the session's window or opens one, Alt+Enter a
   new window, Ctrl+R restarts, Shift+Delete deletes, Alt+C picks its colour, an unknown name creates),
   Mod+Shift+O files, Mod+Escape
   power (sleep, hibernate, reboot, power off; Mod+Shift+Escape is niri's shortcut-inhibit toggle), and on work

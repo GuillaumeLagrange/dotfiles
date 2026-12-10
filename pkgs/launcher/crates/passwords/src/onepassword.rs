@@ -30,7 +30,17 @@ struct Url {
     primary: bool,
 }
 
-pub(crate) fn list(command: &str) -> Listing {
+/// The items; unless `authorize`, only if `op whoami`, which never prompts, finds the launcher
+/// let in already: any other command would ask to unlock 1Password or to authorize the
+/// launcher, in a window of its own.
+pub(crate) fn list(command: &str, authorize: bool) -> Listing {
+    if !authorize {
+        match run(command, &["whoami"]) {
+            Ok(_) => {}
+            Err(err) if err.contains("not signed in") => return Listing::Locked,
+            Err(err) => return Listing::Failed(err),
+        }
+    }
     let out = match run(
         command,
         &[

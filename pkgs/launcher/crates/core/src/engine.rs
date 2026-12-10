@@ -210,8 +210,23 @@ impl Engine {
                 let Some(mode) = self.clients[&id].mode else {
                     return self.error(id, "no mode is open");
                 };
-                let preview = self.sources[&mode].preview(&entry, &self.ctx);
+                let source = &self.sources[&mode];
+                let preview = match source.prompt() {
+                    Some(_) => None,
+                    None => source.preview(&entry, &self.ctx),
+                };
                 self.send(id, Event::Preview { id: entry, preview });
+            }
+            Request::Unlock { secret } => {
+                let Some(mode) = self.clients[&id].mode else {
+                    return self.error(id, "no mode is open");
+                };
+                let outcome = self
+                    .sources
+                    .get_mut(&mode)
+                    .unwrap()
+                    .unlock(&secret, &self.ctx);
+                self.outcome(id, outcome);
             }
             Request::Close => {
                 let client = self.clients.get_mut(&id).unwrap();
@@ -237,6 +252,9 @@ impl Engine {
         }
         let query = client.query.clone();
         let source = self.sources.get_mut(&mode).unwrap();
+        if source.prompt().is_some() {
+            return self.error(id, format!("{} is locked", mode.title()));
+        }
         let entries = source.entries();
         let found = entries
             .iter()
@@ -263,6 +281,11 @@ impl Engine {
         {
             self.ctx.frecency.bump(mode, entry);
         }
+        self.outcome(id, outcome);
+    }
+
+    /// Tells the panel what an activation or an unlock came to.
+    fn outcome(&mut self, id: ClientId, outcome: Outcome) {
         match outcome {
             Outcome::Close => self.send(id, Event::Done { close: true }),
             Outcome::Stay => {
@@ -293,6 +316,17 @@ impl Engine {
     fn results(&mut self, mode: Mode, query: &str, seq: u64) -> Event {
         let source = &self.sources[&mode];
         let status = source.status();
+        if let Some(prompt) = source.prompt() {
+            return Event::Results {
+                seq,
+                mode,
+                query: query.to_owned(),
+                total: 0,
+                status,
+                prompt: Some(prompt),
+                items: Vec::new(),
+            };
+        }
         if let Some(rest) = query.strip_prefix('/') {
             let (items, total) = self.mode_rows(rest);
             return Event::Results {
@@ -301,6 +335,7 @@ impl Engine {
                 query: query.to_owned(),
                 total,
                 status: None,
+                prompt: None,
                 items,
             };
         }
@@ -338,6 +373,7 @@ impl Engine {
             query: query.to_owned(),
             total,
             status,
+            prompt: None,
             items,
         }
     }
@@ -813,5 +849,91 @@ mod tests {
             },
         ));
         assert_eq!(section(rx.recv().unwrap()), "");
+    }
+
+    /// A mode behind the PIN 1234.
+    struct Locked {
+        unlocked: bool,
+    }
+
+    impl Source for Locked {
+        fn mode(&self) -> Mode {
+            Mode::Passwords
+        }
+        fn entries(&self) -> Arc<Vec<Entry>> {
+            Arc::new(vec![Entry::new("GitHub", "GitHub", actions())])
+        }
+        fn prompt(&self) -> Option<String> {
+            (!self.unlocked).then(|| "PIN".to_owned())
+        }
+        fn unlock(&mut self, secret: &str, _: &Ctx) -> Outcome {
+            self.unlocked = secret == "1234";
+            Outcome::Stay
+        }
+        fn activate(&mut self, _: &str, _: &str, _: &Ctx) -> Outcome {
+            Outcome::Close
+        }
+        fn preview(&self, id: &str, _: &Ctx) -> Option<Preview> {
+            Some(Preview::Text {
+                text: id.to_owned(),
+                mono: false,
+            })
+        }
+    }
+
+    #[test]
+    fn a_locked_mode_lists_previews_and_runs_nothing_until_unlocked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _h) = Ctx::testing(dir.path(), Config::with_modes(&[Mode::Passwords]));
+        let mut engine = Engine::new(ctx, vec![Box::new(Locked { unlocked: false })]);
+        let (tx, rx) = mpsc::channel();
+        engine.handle(Msg::Connected(1, tx));
+        rx.recv().unwrap();
+        let mut ask = |request| engine.handle(Msg::Request(1, request));
+        let prompt = |event| match event {
+            Event::Results { prompt, items, .. } => (prompt, items.len()),
+            other => panic!("{other:?}"),
+        };
+
+        ask(Request::Open {
+            mode: Mode::Passwords,
+        });
+        assert_eq!(prompt(rx.recv().unwrap()), (Some("PIN".into()), 0));
+        ask(Request::Activate {
+            id: "GitHub".into(),
+            action: None,
+        });
+        assert_eq!(
+            rx.recv().unwrap(),
+            Event::Error {
+                message: "Passwords is locked".into()
+            }
+        );
+        ask(Request::Preview {
+            id: "GitHub".into(),
+        });
+        assert_eq!(
+            rx.recv().unwrap(),
+            Event::Preview {
+                id: "GitHub".into(),
+                preview: None
+            }
+        );
+
+        ask(Request::Unlock {
+            secret: "0000".into(),
+        });
+        assert_eq!(rx.recv().unwrap(), Event::Done { close: false });
+        assert_eq!(prompt(rx.recv().unwrap()), (Some("PIN".into()), 0));
+        ask(Request::Unlock {
+            secret: "1234".into(),
+        });
+        assert_eq!(rx.recv().unwrap(), Event::Done { close: false });
+        assert_eq!(prompt(rx.recv().unwrap()), (None, 1));
+        ask(Request::Activate {
+            id: "GitHub".into(),
+            action: None,
+        });
+        assert_eq!(rx.recv().unwrap(), Event::Done { close: true });
     }
 }

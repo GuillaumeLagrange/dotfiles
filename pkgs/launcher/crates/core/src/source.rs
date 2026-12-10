@@ -313,6 +313,18 @@ pub trait Source: Send {
         None
     }
 
+    /// While `Some`, the mode is locked: the engine lists, previews and runs nothing of it, and
+    /// the panel masks its field, shows this as the placeholder and sends what is typed with
+    /// `unlock`.
+    fn prompt(&self) -> Option<String> {
+        None
+    }
+
+    /// What was typed at the prompt.
+    fn unlock(&mut self, _secret: &str, _ctx: &Ctx) -> Outcome {
+        Outcome::Error("nothing to unlock".to_owned())
+    }
+
     /// Whether picking an entry counts towards its frecency, which then orders the empty query
     /// and adds to match scores.
     fn frecency(&self) -> bool {

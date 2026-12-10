@@ -25,6 +25,10 @@ pub enum Request {
     Preview {
         id: String,
     },
+    /// What was typed at a locked mode's prompt.
+    Unlock {
+        secret: String,
+    },
     Close,
 }
 
@@ -74,6 +78,8 @@ pub enum Event {
         query: String,
         total: usize,
         status: Option<Status>,
+        /// The mode is locked: no items, and the panel asks for this (see `Source::prompt`).
+        prompt: Option<String>,
         items: Vec<Item>,
     },
     Preview {
@@ -122,6 +128,12 @@ mod tests {
                 action: None
             }
         );
+        assert_eq!(
+            parse(r#"{"op":"unlock","secret":"1234"}"#),
+            Request::Unlock {
+                secret: "1234".into()
+            }
+        );
         assert_eq!(parse(r#"{"op":"close"}"#), Request::Close);
     }
 
@@ -146,6 +158,7 @@ mod tests {
             query: "fi".into(),
             total: 1,
             status: Some(Status::loading("Loading")),
+            prompt: None,
             items: vec![item],
         };
         let json: serde_json::Value = serde_json::to_value(&event).unwrap();
@@ -153,7 +166,7 @@ mod tests {
             json,
             serde_json::json!({
                 "type": "results", "seq": 1, "mode": "apps", "query": "fi", "total": 1,
-                "status": {"kind": "loading", "text": "Loading"},
+                "status": {"kind": "loading", "text": "Loading"}, "prompt": null,
                 "items": [{
                     "id": "firefox.desktop", "title": "Firefox", "subtitle": "", "hl": [[0, 2]], "shl": [],
                     "icon": {"kind": "name", "value": "firefox"}, "accessory": "", "color": null,

@@ -8,14 +8,19 @@
 }:
 let
   home = config.home.homeDirectory;
-  # pass-cli keeps its local key in the kernel keyring by default, which the greetd session is
-  # denied (NoStorageAccess(AccessDenied)) and a reboot clears. gnome-keyring, unlocked at login,
+  # pass-cli encrypts its session with a key it keeps in a keyring: the kernel's by default,
+  # which the greetd session is denied (NoStorageAccess(AccessDenied)) and a reboot clears, or
+  # `fs`, a file next to the session. The Secret Service (gnome-keyring, unlocked at login)
   # keeps it. One wrapper, so the shell's pass-cli and the launcher's read the same key.
   passCli = pkgs.symlinkJoin {
     name = "pass-cli";
     paths = [ pkgs.unstable.proton-pass-cli ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
-    postBuild = "wrapProgram $out/bin/pass-cli --set PROTON_PASS_LINUX_KEYRING dbus";
+    postBuild = ''
+      wrapProgram $out/bin/pass-cli \
+        --set PROTON_PASS_KEY_PROVIDER keyring \
+        --set PROTON_PASS_LINUX_KEYRING dbus
+    '';
   };
   settings = {
     terminal = [ "xdg-terminal-exec" ];
@@ -45,6 +50,12 @@ let
         proton.command = "${passCli}/bin/pass-cli";
         # The setgid wrapper the app's CLI integration checks for.
         onepassword = if config.work.enable then { command = "/run/wrappers/bin/op"; } else null;
+        # Kept in the Secret Service; `secret-tool clear service launcher kind passwords-pin`
+        # forgets it, and the picker asks for a new one.
+        pin = {
+          secret_tool = "${pkgs.libsecret}/bin/secret-tool";
+          lock_after_seconds = 5 * 60;
+        };
       };
       sessions = null;
       power.systemctl = "${pkgs.systemd}/bin/systemctl";

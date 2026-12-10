@@ -61,13 +61,14 @@ Requests (`op`):
 {"op":"query","text":"fire","seq":12}               // seq echoes back in results
 {"op":"activate","id":"firefox.desktop","action":"open"}   // action omitted: the default one
 {"op":"preview","id":"c:42"}
+{"op":"unlock","secret":"1234"}                     // what was typed at a locked mode's prompt
 {"op":"close"}                                      // the panel hid
 ```
 
 Events (`type`):
 
 ```json
-{"type":"results","seq":12,"mode":"apps","query":"fire","total":3,"status":null,"items":[Item…]}
+{"type":"results","seq":12,"mode":"apps","query":"fire","total":3,"status":null,"prompt":null,"items":[Item…]}
 {"type":"preview","id":"c:42","preview":Preview}
 {"type":"working","text":"Copying the password…"}  // an activation runs on: wait for its done or error
 {"type":"done","close":true}                        // an activation finished: close the panel or stay
@@ -77,6 +78,13 @@ Events (`type`):
 
 `results` is also sent unprompted, with the last `seq`, whenever the open mode's entries change
 (a window opened, tabs changed, the password list arrived, files are still being walked).
+
+A mode whose results carry a `prompt` (e.g. "PIN") is locked: no items, and the daemon refuses
+to activate or preview anything of it, whoever asks on the socket. The panel masks its field,
+shows the prompt as the placeholder, sends no `query` while it shows, and sends the field with
+`unlock` on Enter, then empties it. It also empties the field whenever the prompt changes, so
+what was typed never shows in another mode. `unlock` is answered with a `done` (`close: false`)
+and fresh results, locked or not.
 
 An `Item`:
 
@@ -167,6 +175,20 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
   activation; a fetch takes over a second (pass-cli syncs), hence `Outcome::Wait`. Ids are
   passed as `--share-id=…`: Proton's base64url ids can start with `-`, which pass-cli takes for
   a flag.
+
+  A PIN locks the mode (`passwords/src/pin.rs`). It lives in the Secret Service, read and
+  written through libsecret's `secret-tool` (attributes `service launcher kind passwords-pin`,
+  handed on stdin, never on a command line), and is only held in memory while the mode is
+  locked and a panel is on it. With none stored, the prompt asks for a new one, typed twice.
+  Once unlocked, the mode stays so while a panel is on it and for `lock_after_seconds` after the
+  last one left. From the fifth wrong PIN in a row, one try a minute. The listing runs while the
+  PIN is typed, so the rows are there once it is right.
+
+  1Password is listed only when `op whoami`, which never prompts, finds the launcher let in
+  already: its CLI authorization lasts 10 minutes after its last use and ends when the app
+  locks, and any other command would pop 1Password's unlock or authorization window. Otherwise
+  the rows give way to "Unlock 1Password", whose pick runs the listing that does prompt; the
+  panel stays, stepping aside while 1Password's window floats.
 - Sessions: two `zellij list-sessions` merged (one listing can leave a live session out), in
   zellij-sessions' order, with its colours; a session's Colour submenu (Alt+C) lists the palette,
   and picking one sets it in the registry.
@@ -187,7 +209,7 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
 | `emoji` | `emoji_test`, `annotations` (paths) |
 | `clipboard` | `max_entries`, `max_age_days`, `max_text_bytes`, `max_image_bytes`, `secret_clear_seconds` |
 | `browser` | `profiles_ini` (paths, `~/` expanded), `firefox` (command) |
-| `passwords` | `proton`, `onepassword`: `{"command": …}` or `null` |
+| `passwords` | `proton`, `onepassword`: `{"command": …}` or `null`; `pin`: `{"secret_tool", "lock_after_seconds"}`, or `null` to list without asking |
 | `reviews` | `command` (the `reviews` binary) |
 | `files` | `roots`, `exclude` (paths relative to a root), `max` |
 | `power` | `systemctl` (path) |
@@ -214,9 +236,9 @@ own window lost it when the window closed, and the pick had to be made twice.
 ## Tests
 
 `cargo nextest run`, also in the package's build. Each source is tested on fixtures (desktop
-entries, emoji data, a places.sqlite built in the test, stub `pass-cli`, `op`, `zellij` and
-`niri` binaries on `PATH`, a private D-Bus bus for TabCtl). The clipboard and the daemon itself
-(`daemon/tests/daemon.rs`: the binary driven through its socket by `launcher query` and
+entries, emoji data, a places.sqlite built in the test, stub `pass-cli`, `op`, `secret-tool`,
+`zellij` and `niri` binaries on `PATH`, a private D-Bus bus for TabCtl). The clipboard and the
+daemon itself (`daemon/tests/daemon.rs`: the binary driven through its socket by `launcher query` and
 `launcher activate`) run against a private headless sway (`WLR_BACKENDS=headless`,
 `WLR_RENDERER=pixman`, its own `XDG_RUNTIME_DIR`, no session bus, a config of its own so it
 imports nothing into the user's systemd manager), driven with wl-copy and wl-paste. The panel is

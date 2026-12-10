@@ -28,6 +28,9 @@ Singleton {
     // What an activation that runs on says (`working`) until its `done` or `error`; the panel
     // takes no keys meanwhile, so it closes only once the work has ended (a copy landed).
     property string working: ""
+    // A locked mode's ask (`prompt` of the results): the field is masked, typing sends no
+    // query, and Enter sends what was typed with `unlock`.
+    property string prompt: ""
     // The id of the row the cursor is on.
     property string cursor: ""
     // Whether the cursor was moved by hand since the query last changed. Until it is, it stays
@@ -92,6 +95,7 @@ Singleton {
         root.status = null;
         root.error = "";
         root.working = "";
+        root.prompt = "";
         root.cursor = "";
         root.moved = false;
         root.previews = {};
@@ -120,7 +124,7 @@ Singleton {
     }
 
     function setQuery(text: string): void {
-        if (text === root.query)
+        if (text === root.query || root.prompt !== "")
             return;
         // `/name ` or `/short `: the mode, with the query starting over.
         const m = /^\/(\S+) $/.exec(text);
@@ -151,6 +155,16 @@ Singleton {
         if (action !== "")
             request.action = action;
         root.send(request);
+    }
+
+    function unlock(secret: string): void {
+        if (root.working !== "")
+            return;
+        root.error = "";
+        root.send({
+            op: "unlock",
+            secret
+        });
     }
 
     // Runs the current item's action bound to `key` ("Return", "Alt+Return"...).
@@ -214,6 +228,7 @@ Singleton {
             root.items = ev.items ?? [];
             root.total = ev.total ?? root.items.length;
             root.status = ev.status ?? null;
+            root.prompt = ev.prompt ?? "";
             if (!root.moved || !root.items.some(i => i.id === root.cursor))
                 root.cursor = root.items.length > 0 ? root.items[0].id : "";
             break;

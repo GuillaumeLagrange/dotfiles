@@ -54,6 +54,10 @@ QtObject {
             mode: svc.mode,
             modes: svc.modes.map(m => m.mode),
             query: svc.query,
+            // A locked mode's ask, whether the field masks what is typed, and what it holds.
+            prompt: svc.prompt,
+            masked: panel.probeMasked,
+            field: panel.probeField,
             cursor: svc.cursor,
             rows: rows,
             top: top,

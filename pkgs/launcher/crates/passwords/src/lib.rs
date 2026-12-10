@@ -1,7 +1,8 @@
-//! Proton Pass (pass-cli) and 1Password (op) items.
+//! Proton Pass (pass-cli) and 1Password (op) items, behind a PIN (`pin.rs`).
 //!
 //! Lists only metadata (titles, usernames, urls, ids, vault names); secrets are fetched on
-//! activation and handed straight to the clipboard.
+//! activation and handed straight to the clipboard. 1Password is only listed while it lets the
+//! launcher in without asking: asking is a row of its own.
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -12,7 +13,10 @@ use launcher_core::{Action, Ctx, Entry, Icon, Mode, Outcome, Preview, Source, St
 use serde::Deserialize;
 
 mod onepassword;
+mod pin;
 mod proton;
+
+pub use pin::PinConfig;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +27,9 @@ pub struct Config {
     pub proton: Option<Manager>,
     #[serde(default)]
     pub onepassword: Option<Manager>,
+    /// None lists without asking.
+    #[serde(default)]
+    pub pin: Option<PinConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +81,8 @@ struct Item {
 enum Listing {
     Items(Vec<Item>),
     LoggedOut,
+    /// 1Password would ask for an authorization (or to unlock) before listing.
+    Locked,
     Failed(String),
 }
 
@@ -81,24 +90,30 @@ enum Listing {
 struct Snapshot {
     entries: Arc<Vec<Entry>>,
     items: HashMap<String, Item>,
-    logged_out: bool,
+    notes: Vec<String>,
     errors: Vec<String>,
 }
 
 const LOGIN_ID: &str = "proton:login";
+const OP_UNLOCK_ID: &str = "op:unlock";
 
 pub struct Passwords {
     config: Config,
+    gate: Option<pin::Gate>,
     snapshot: Arc<Mutex<Option<Snapshot>>>,
     refreshing: Arc<AtomicBool>,
+    /// A listing that may prompt for 1Password runs.
+    authorizing: Arc<AtomicBool>,
 }
 
 impl Passwords {
     pub fn new(config: Config) -> Passwords {
         Passwords {
+            gate: config.pin.clone().map(pin::Gate::new),
             config,
             snapshot: Arc::new(Mutex::new(None)),
             refreshing: Arc::new(AtomicBool::new(false)),
+            authorizing: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -118,6 +133,30 @@ impl Passwords {
             Kind::OnePassword => self.config.onepassword.as_ref(),
         }
     }
+
+    /// Lists both managers again; `authorize` lets 1Password ask for the launcher's access.
+    fn refresh(&self, ctx: &Ctx, authorize: bool) {
+        let running = if authorize {
+            &self.authorizing
+        } else {
+            &self.refreshing
+        };
+        if running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (config, snapshot, running, ctx) = (
+            self.config.clone(),
+            self.snapshot.clone(),
+            running.clone(),
+            ctx.clone(),
+        );
+        std::thread::spawn(move || {
+            let fresh = load(&config, authorize);
+            *snapshot.lock().unwrap() = Some(fresh);
+            running.store(false, Ordering::SeqCst);
+            ctx.updated(Mode::Passwords);
+        });
+    }
 }
 
 impl Source for Passwords {
@@ -126,21 +165,28 @@ impl Source for Passwords {
     }
 
     fn open(&mut self, ctx: &Ctx) {
-        if self.refreshing.swap(true, Ordering::SeqCst) {
-            return;
+        if let Some(gate) = &self.gate {
+            gate.open(ctx);
         }
-        let (config, snapshot, refreshing, ctx) = (
-            self.config.clone(),
-            self.snapshot.clone(),
-            self.refreshing.clone(),
-            ctx.clone(),
-        );
-        std::thread::spawn(move || {
-            let fresh = load(&config);
-            *snapshot.lock().unwrap() = Some(fresh);
-            refreshing.store(false, Ordering::SeqCst);
-            ctx.updated(Mode::Passwords);
-        });
+        // Also while locked: the list is ready by the time the PIN is typed.
+        self.refresh(ctx, false);
+    }
+
+    fn close(&mut self, _ctx: &Ctx) {
+        if let Some(gate) = &self.gate {
+            gate.close();
+        }
+    }
+
+    fn prompt(&self) -> Option<String> {
+        self.gate.as_ref()?.prompt()
+    }
+
+    fn unlock(&mut self, secret: &str, ctx: &Ctx) -> Outcome {
+        match &self.gate {
+            Some(gate) => gate.unlock(secret, ctx),
+            None => Outcome::Stay,
+        }
     }
 
     fn entries(&self) -> Arc<Vec<Entry>> {
@@ -151,6 +197,12 @@ impl Source for Passwords {
     }
 
     fn status(&self) -> Option<Status> {
+        if let Some(gate) = self.gate.as_ref().filter(|g| g.locked()) {
+            return gate.status();
+        }
+        if self.authorizing.load(Ordering::SeqCst) {
+            return Some(Status::loading("Waiting for 1Password\u{2026}"));
+        }
         let snapshot = self.snapshot.lock().unwrap();
         let Some(s) = snapshot.as_ref() else {
             if !self.refreshing.load(Ordering::SeqCst) {
@@ -171,8 +223,7 @@ impl Source for Passwords {
         if !s.errors.is_empty() {
             return Some(Status::error(s.errors.join("; ")));
         }
-        s.logged_out
-            .then(|| Status::info("Proton Pass: not logged in"))
+        (!s.notes.is_empty()).then(|| Status::info(s.notes.join("; ")))
     }
 
     fn frecency(&self) -> bool {
@@ -185,6 +236,11 @@ impl Source for Passwords {
                 Some(m) => ctx.spawn_in_terminal(&[m.command.clone(), "login".to_owned()]),
                 None => Outcome::Error("Proton Pass is not configured".to_owned()),
             };
+        }
+        if id == OP_UNLOCK_ID {
+            // The list comes once 1Password's prompt is answered; the panel stays meanwhile.
+            self.refresh(ctx, true);
+            return Outcome::Stay;
         }
         let Some(item) = self.item(id) else {
             return Outcome::Error(format!("unknown item {id}"));
@@ -241,7 +297,7 @@ impl Source for Passwords {
     }
 }
 
-fn load(config: &Config) -> Snapshot {
+fn load(config: &Config, authorize: bool) -> Snapshot {
     let (proton, onepassword) = std::thread::scope(|s| {
         let p = config
             .proton
@@ -250,7 +306,7 @@ fn load(config: &Config) -> Snapshot {
         let o = config
             .onepassword
             .as_ref()
-            .map(|m| s.spawn(|| onepassword::list(&m.command)));
+            .map(|m| s.spawn(move || onepassword::list(&m.command, authorize)));
         (p.map(|h| h.join().unwrap()), o.map(|h| h.join().unwrap()))
     });
     let mut snapshot = Snapshot::default();
@@ -259,7 +315,7 @@ fn load(config: &Config) -> Snapshot {
         match listing {
             None => {}
             Some(Listing::LoggedOut) => {
-                snapshot.logged_out = true;
+                snapshot.notes.push("Proton Pass: not logged in".to_owned());
                 let mut login = Entry::new(
                     LOGIN_ID,
                     "Log in to Proton Pass",
@@ -269,6 +325,18 @@ fn load(config: &Config) -> Snapshot {
                 login.icon = icon(kind);
                 login.section = kind.name().to_owned();
                 entries.insert(0, login);
+            }
+            Some(Listing::Locked) => {
+                snapshot.notes.push("1Password: locked".to_owned());
+                let mut unlock = Entry::new(
+                    OP_UNLOCK_ID,
+                    "Unlock 1Password",
+                    Arc::from([Action::new("unlock", "Unlock", Some("Return"))]),
+                );
+                unlock.subtitle = "Lists 1Password once you approve its prompt".to_owned();
+                unlock.icon = icon(kind);
+                unlock.section = kind.name().to_owned();
+                entries.push(unlock);
             }
             Some(Listing::Failed(err)) => snapshot.errors.push(format!("{}: {err}", kind.name())),
             Some(Listing::Items(mut items)) => {

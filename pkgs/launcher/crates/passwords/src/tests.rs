@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use launcher_core::config::Config as LauncherConfig;
 use launcher_core::testing::Handles;
@@ -50,14 +50,26 @@ esac
 
 // Fixture follows `op item list --format json` as documented at
 // https://developer.1password.com/docs/cli/reference/management-commands/item#item-list;
-// `op item get --fields label=X` prints the bare value.
+// `op item get --fields label=X` prints the bare value. The app integration as op 2.42 shows it:
+// `whoami` says whether the launcher is let in and never prompts; any other command first
+// prompts, approved when `approve` exists.
 const OP: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 (IFS='|'; echo "$*") >> "$dir/op.log"
 while [ -e "$dir/hold" ]; do sleep 0.01; done
-if [ -e "$dir/locked" ]; then
-  printf '[ERROR] 2026/11/21 10:00:00 connecting to desktop app: the app is locked\nmore\n' >&2; exit 1
+if [ -e "$dir/broken" ]; then
+  printf '[ERROR] 2026/11/21 10:00:00 connecting to desktop app: connection reset\nmore\n' >&2; exit 1
 fi
+if [ ! -e "$dir/authorized" ]; then
+  if [ "$1" = whoami ]; then
+    echo '[ERROR] 2026/12/10 11:45:45 account is not signed in' >&2; exit 1
+  fi
+  if [ ! -e "$dir/approve" ]; then
+    echo '[ERROR] 2026/12/10 11:45:45 authorization prompt dismissed, please try again' >&2; exit 1
+  fi
+  touch "$dir/authorized"
+fi
+[ "$1" = whoami ] && { echo 'URL: https://acme.1password.com'; exit 0; }
 case "$1 $2" in
   "item list") cat "$dir/op-items.json" ;;
   "item get")
@@ -66,6 +78,21 @@ case "$1 $2" in
       --fields) f="$dir/op-$3-${7#label=}" ;;
     esac
     if [ -e "$f" ]; then cat "$f"; else echo "[ERROR] no such field" >&2; exit 1; fi ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#;
+
+// libsecret's secret-tool: `lookup` prints the bare secret, or exits 1 with nothing on stderr
+// when there is none; `store` reads the secret from stdin.
+const SECRET_TOOL: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+(IFS='|'; echo "$*") >> "$dir/secret-tool.log"
+if [ -e "$dir/keyring-locked" ]; then
+  echo 'secret-tool: Cannot get secret of a locked object' >&2; exit 1
+fi
+case "$1" in
+  lookup) [ -e "$dir/pin" ] || exit 1; cat "$dir/pin" ;;
+  store) cat > "$dir/pin" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 "#;
@@ -89,11 +116,21 @@ fn script(path: &Path, body: &str) {
 
 impl Fixture {
     fn new(proton: bool, onepassword: bool) -> Fixture {
+        Fixture::build(proton, onepassword, None)
+    }
+
+    /// Both managers, behind a PIN.
+    fn locked(lock_after_seconds: u64) -> Fixture {
+        Fixture::build(true, true, Some(lock_after_seconds))
+    }
+
+    fn build(proton: bool, onepassword: bool, lock_after_seconds: Option<u64>) -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         script(&bin.join("pass-cli"), PASS_CLI);
         script(&bin.join("op"), OP);
+        script(&bin.join("secret-tool"), SECRET_TOOL);
         script(&bin.join("niri"), NIRI);
         // Each test runs in its own process under nextest.
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -108,6 +145,12 @@ impl Fixture {
         if onepassword {
             section.insert("onepassword".into(), json!({"command": bin.join("op")}));
         }
+        if let Some(seconds) = lock_after_seconds {
+            section.insert(
+                "pin".into(),
+                json!({"secret_tool": bin.join("secret-tool"), "lock_after_seconds": seconds}),
+            );
+        }
         let config: LauncherConfig = serde_json::from_value(json!({
             "terminal": ["launcher-test-terminal", "-e"],
             "modes": {"passwords": section},
@@ -120,6 +163,7 @@ impl Fixture {
             ctx,
             handles,
         };
+        f.write("authorized", "");
         f.write(
             "vaults.json",
             &json!({"vaults": [
@@ -181,6 +225,15 @@ impl Fixture {
             self.handles.wait_updated(Mode::Passwords, WAIT),
             "no update"
         );
+    }
+
+    /// Waits for `what` to hold.
+    fn until(&self, what: &str, mut holds: impl FnMut() -> bool) {
+        let deadline = Instant::now() + WAIT;
+        while !holds() {
+            assert!(Instant::now() < deadline, "waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -300,7 +353,10 @@ fn lists_both_managers_proton_first_sorted_by_title() {
     ));
     assert_eq!(
         f.log("op.log"),
-        ["item|list|--categories|Login,Password|--format|json"]
+        [
+            "whoami",
+            "item|list|--categories|Login,Password|--format|json"
+        ]
     );
 }
 
@@ -480,18 +536,173 @@ fn a_failed_fetch_is_the_panels_error_and_leaves_the_clipboard_alone() {
 }
 
 #[test]
-fn a_locked_1password_is_an_error_status_with_the_first_line() {
+fn a_1password_that_would_ask_is_a_row_that_asks_only_when_picked() {
     let f = Fixture::new(true, true);
-    f.write("locked", "");
+    std::fs::remove_file(f.bin.join("authorized")).unwrap();
+    let mut s = f.source();
+    f.loaded(s.as_mut());
+    let status = s.status().unwrap();
+    assert_eq!(
+        (status.kind, status.text.as_str()),
+        (StatusKind::Info, "1Password: locked")
+    );
+    assert_eq!(
+        ids(s.as_ref()),
+        ["proton:S1:I2", "proton:S2:I3", "proton:S1:I1", "op:unlock"]
+    );
+    assert_eq!(f.log("op.log"), ["whoami"], "nothing that would prompt");
+
+    // Dismissed: the listing says so.
+    assert_eq!(s.activate("op:unlock", "unlock", &f.ctx), Outcome::Stay);
+    assert!(f.handles.wait_updated(Mode::Passwords, WAIT));
+    assert_eq!(
+        s.status().unwrap().text,
+        "1Password: [ERROR] 2026/12/10 11:45:45 authorization prompt dismissed, please try again"
+    );
+
+    f.write("approve", "");
+    f.write("hold", "");
+    assert_eq!(s.activate("op:unlock", "unlock", &f.ctx), Outcome::Stay);
+    assert_eq!(s.status().unwrap().text, "Waiting for 1Password…");
+    std::fs::remove_file(f.bin.join("hold")).unwrap();
+    assert!(f.handles.wait_updated(Mode::Passwords, WAIT));
+    assert_eq!(s.status(), None);
+    assert_eq!(ids(s.as_ref()).len(), 5);
+    assert_eq!(
+        f.log("op.log")[1..],
+        ["item|list|--categories|Login,Password|--format|json"; 2],
+        "straight to the listing, which prompts"
+    );
+
+    // Let in from now on: the next open lists it without asking.
+    std::fs::remove_file(f.bin.join("approve")).unwrap();
+    f.loaded(s.as_mut());
+    assert_eq!(ids(s.as_ref()).len(), 5);
+}
+
+#[test]
+fn a_broken_op_is_an_error_status_with_the_first_line() {
+    let f = Fixture::new(true, true);
+    f.write("broken", "");
     let mut s = f.source();
     f.loaded(s.as_mut());
     let status = s.status().unwrap();
     assert_eq!(status.kind, StatusKind::Error);
     assert_eq!(
         status.text,
-        "1Password: [ERROR] 2026/11/21 10:00:00 connecting to desktop app: the app is locked"
+        "1Password: [ERROR] 2026/11/21 10:00:00 connecting to desktop app: connection reset"
     );
     assert_eq!(s.entries().len(), 3, "Proton items still listed");
+}
+
+#[test]
+fn a_pin_is_typed_twice_and_kept_in_the_keyring() {
+    let f = Fixture::locked(300);
+    let mut s = f.source();
+    s.open(&f.ctx);
+    f.until("the empty keyring read", || {
+        s.prompt().as_deref() == Some("Choose a PIN")
+    });
+    assert_eq!(s.status().unwrap().kind, StatusKind::Info);
+
+    let error = |s: &dyn Source| s.status().filter(|st| st.kind == StatusKind::Error);
+    assert_eq!(s.unlock("12", &f.ctx), Outcome::Stay);
+    assert_eq!(
+        error(s.as_ref()).unwrap().text,
+        "A PIN has 4 characters or more"
+    );
+    s.unlock("1234", &f.ctx);
+    assert_eq!(s.prompt().as_deref(), Some("Type the PIN again"));
+    s.unlock("9999", &f.ctx);
+    assert_eq!(s.prompt().as_deref(), Some("Choose a PIN"));
+    assert_eq!(
+        error(s.as_ref()).unwrap().text,
+        "The PINs differ: choose one again"
+    );
+
+    s.unlock("1234", &f.ctx);
+    s.unlock("1234", &f.ctx);
+    f.until("the PIN saved", || s.prompt().is_none());
+    assert_eq!(std::fs::read_to_string(f.bin.join("pin")).unwrap(), "1234");
+    assert_eq!(
+        f.log("secret-tool.log"),
+        [
+            "lookup|service|launcher|kind|passwords-pin",
+            "store|--label=Launcher passwords PIN|service|launcher|kind|passwords-pin",
+        ],
+        "the PIN never on a command line"
+    );
+    f.until("the list", || s.entries().len() == 5);
+}
+
+#[test]
+fn the_pin_unlocks_until_the_idle_time_passes() {
+    let f = Fixture::locked(300);
+    f.write("pin", "2468");
+    let mut s = f.source();
+    s.open(&f.ctx);
+    f.until("the PIN read", || s.status().is_none());
+    assert_eq!(s.prompt().as_deref(), Some("PIN"));
+
+    s.unlock("0000", &f.ctx);
+    assert_eq!(s.status().unwrap().text, "Wrong PIN");
+    assert_eq!(s.prompt().as_deref(), Some("PIN"));
+    s.unlock("2468", &f.ctx);
+    assert_eq!(s.prompt(), None);
+
+    s.close(&f.ctx);
+    s.open(&f.ctx);
+    assert_eq!(s.prompt(), None, "within the idle time");
+    assert_eq!(f.log("secret-tool.log").len(), 1);
+
+    let f = Fixture::locked(0);
+    f.write("pin", "2468");
+    let mut s = f.source();
+    s.open(&f.ctx);
+    f.until("the PIN read", || s.status().is_none());
+    s.unlock("2468", &f.ctx);
+    assert_eq!(s.prompt(), None, "unlocked while the panel is on it");
+    s.close(&f.ctx);
+    s.open(&f.ctx);
+    assert_eq!(s.prompt().as_deref(), Some("PIN"), "locked once it left");
+    f.until("the PIN read again", || s.status().is_none());
+    assert_eq!(f.log("secret-tool.log").len(), 2);
+}
+
+#[test]
+fn from_the_fifth_wrong_pin_one_try_a_minute() {
+    let f = Fixture::locked(300);
+    f.write("pin", "2468");
+    let mut s = f.source();
+    s.open(&f.ctx);
+    f.until("the PIN read", || s.status().is_none());
+    for _ in 0..5 {
+        s.unlock("0000", &f.ctx);
+    }
+    s.unlock("2468", &f.ctx);
+    assert_eq!(s.prompt().as_deref(), Some("PIN"));
+    assert_eq!(
+        s.status().unwrap().text,
+        "Too many wrong PINs: try again in 60 s"
+    );
+}
+
+#[test]
+fn a_keyring_that_fails_unlocks_nothing() {
+    let f = Fixture::locked(300);
+    f.write("pin", "2468");
+    f.write("keyring-locked", "");
+    let mut s = f.source();
+    s.open(&f.ctx);
+    f.until("the failed read", || {
+        s.status().is_some_and(|st| st.kind == StatusKind::Error)
+    });
+    assert_eq!(
+        s.status().unwrap().text,
+        "Reading the PIN from the keyring failed: secret-tool: Cannot get secret of a locked object"
+    );
+    s.unlock("2468", &f.ctx);
+    assert_eq!(s.prompt().as_deref(), Some("PIN"));
 }
 
 #[test]
