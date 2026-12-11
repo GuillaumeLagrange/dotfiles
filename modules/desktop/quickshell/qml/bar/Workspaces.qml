@@ -11,7 +11,8 @@ Row {
     spacing: Theme.gap
 
     Repeater {
-        model: Niri.workspaces.filter(ws => ws.output === root.monitor)
+        // Numbers only: niri-workspaces' "stash" holds hidden windows.
+        model: Niri.workspaces.filter(ws => ws.output === root.monitor && /^\d+$/.test(ws.name))
 
         // One pill per workspace: its number, then its strip when it has windows,
         // inside a single outline in the number's colour, so the two read as a pair.

@@ -7,6 +7,17 @@
 let
   commands = import ./commands.nix { inherit pkgs lib config; };
   workspaces = pkgs.niri-workspaces;
+  # Floating windows that follow the focused workspace and are in the scratchpad.
+  sticky = [ "--sticky=firefox$=^Picture-in-Picture$" ];
+  scratchpad =
+    cmd:
+    lib.concatMapStringsSep " " builtins.toJSON (
+      [
+        "${workspaces}/bin/niri-workspaces"
+        cmd
+      ]
+      ++ sticky
+    );
   displays = pkgs.niri-displays;
   # The wrapped one: home-manager's policies (the TabCtl extension) and native hosts are on it.
   firefox = "${config.programs.firefox.finalPackage}/bin/firefox";
@@ -71,6 +82,7 @@ in
           "${workspaces}/bin/niri-workspaces"
           "watch"
         ]
+        ++ sticky
         ++ lib.mapAttrsToList (app: n: "--assign=${app}=${toString n}") config.niri.assignWorkspace
       );
       Environment = [ "PYTHONUNBUFFERED=1" ];
@@ -301,7 +313,8 @@ in
           Mod+BracketLeft  { consume-or-expel-window-left; }
           Mod+BracketRight { consume-or-expel-window-right; }
           Mod+Comma  { consume-window-into-column; }
-          Mod+Period { expel-window-from-column; }
+          Mod+Period { spawn ${scratchpad "show"}; }
+          Mod+Shift+Period { spawn ${scratchpad "scratch"}; }
 
           Mod+R { switch-preset-column-width; }
           Mod+Shift+R { switch-preset-window-height; }
@@ -353,8 +366,7 @@ in
           match app-id="firefox$" title="^Picture-in-Picture$"
 
           open-floating true
-          default-column-width { fixed 480; }
-          default-window-height { fixed 270; }
+          // No size: Firefox opens it at the video's aspect ratio, which niri-workspaces keeps.
           default-floating-position x=32 y=32 relative-to="bottom-right"
       }
 

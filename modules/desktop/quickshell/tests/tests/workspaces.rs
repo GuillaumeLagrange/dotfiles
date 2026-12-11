@@ -256,6 +256,233 @@ fn the_watcher_sends_assigned_apps_to_their_number() {
     assert_eq!(focused(&s).as_deref(), Some("1"), "focus stays on 1");
 }
 
+/// The name of the workspace window `id` is on.
+fn workspace_of(s: &Session, id: u64) -> Option<String> {
+    let window = s
+        .niri(&["windows"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == id)
+        .cloned()?;
+    let ws = workspaces(s);
+    let ws = ws.iter().find(|w| w["id"] == window["workspace_id"])?;
+    ws["name"].as_str().map(str::to_owned)
+}
+
+fn newest_window(s: &Session) -> u64 {
+    s.niri(&["windows"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["id"].as_u64().unwrap())
+        .max()
+        .unwrap()
+}
+
+#[test]
+fn sticky_floating_windows_follow_the_focused_workspace() {
+    let Some(mut s) = Session::start(&reviews()) else {
+        return;
+    };
+    fill(&mut s, "1");
+    let tiled = newest_window(&s);
+    s.open_window();
+    let sticky = newest_window(&s);
+    s.run(
+        "niri",
+        &[
+            "msg",
+            "action",
+            "toggle-window-floating",
+            "--id",
+            &sticky.to_string(),
+        ],
+    );
+    s.spawn(
+        "niri-workspaces",
+        &["watch", r"--sticky=^org\.quickshell$="],
+    );
+    s.wait_until("the watcher to start", || {
+        std::fs::read_to_string(s.path("niri-workspaces.log")).is_ok_and(|l| l.contains("watching"))
+    });
+
+    s.run("niri-workspaces", &["focus", "3"]);
+    s.wait_until("the floating window to follow to 3", || {
+        workspace_of(&s, sticky).as_deref() == Some("3")
+    });
+    assert_eq!(
+        workspace_of(&s, tiled).as_deref(),
+        Some("1"),
+        "a tiled one stays"
+    );
+
+    s.open_window();
+    let other = newest_window(&s);
+    s.run("niri-workspaces", &["focus", "1"]);
+    s.wait_until("the floating window to follow back to 1", || {
+        workspace_of(&s, sticky).as_deref() == Some("1")
+    });
+    assert_eq!(workspace_of(&s, other).as_deref(), Some("3"));
+    let window = s.niri(&["focused-window"]);
+    assert_eq!(window["id"], tiled, "following does not take focus");
+
+    // Mod+.: a sticky window is in the scratchpad.
+    let show = ["show", r"--sticky=^org\.quickshell$="];
+    s.run("niri-workspaces", &show);
+    assert_eq!(workspace_of(&s, sticky).as_deref(), Some("stash"));
+    s.run("niri-workspaces", &["focus", "3"]);
+    s.wait_until("the bar to leave the stash out", || {
+        cell_names(&s) == ["1", "3"]
+    });
+    assert_eq!(
+        workspace_of(&s, sticky).as_deref(),
+        Some("stash"),
+        "hidden, it stays"
+    );
+
+    // Mod+J from the last number lands on the stash, which the watcher leaves.
+    s.run("niri", &["msg", "action", "focus-workspace-down"]);
+    s.wait_until("focus to go back to 3", || {
+        focused(&s).as_deref() == Some("3")
+    });
+
+    s.run("niri-workspaces", &show);
+    assert_eq!(workspace_of(&s, sticky).as_deref(), Some("3"));
+    let window = s.niri(&["focused-window"]);
+    assert_eq!(window["id"], other, "a sticky one comes back without focus");
+    s.wait_until("the stash to go", || numbers(&s) == ["1", "3"]);
+}
+
+fn window_size(s: &Session, id: u64) -> (u64, u64) {
+    let windows = s.niri(&["windows"]);
+    let window = windows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == id)
+        .unwrap();
+    let size = &window["layout"]["window_size"];
+    (size[0].as_u64().unwrap(), size[1].as_u64().unwrap())
+}
+
+#[test]
+fn sticky_floating_windows_keep_their_first_ratio_on_the_side_resized() {
+    let Some(mut s) = Session::start(&reviews()) else {
+        return;
+    };
+    s.open_window();
+    let id = newest_window(&s);
+    s.run(
+        "niri",
+        &[
+            "msg",
+            "action",
+            "toggle-window-floating",
+            "--id",
+            &id.to_string(),
+        ],
+    );
+    let resize = |s: &Session, what: &str, px: &str| {
+        s.run(
+            "niri",
+            &["msg", "action", what, "--id", &id.to_string(), px],
+        );
+    };
+    // 4:3 when the watcher first sees it.
+    resize(&s, "set-window-width", "400");
+    resize(&s, "set-window-height", "300");
+    s.wait_until("the window to be 400x300", || {
+        window_size(&s, id) == (400, 300)
+    });
+    s.spawn(
+        "niri-workspaces",
+        &["watch", r"--sticky=^org\.quickshell$="],
+    );
+    s.wait_until("the watcher to start", || {
+        std::fs::read_to_string(s.path("niri-workspaces.log")).is_ok_and(|l| l.contains("watching"))
+    });
+
+    resize(&s, "set-window-width", "320");
+    s.wait_until("the height to follow the width", || {
+        window_size(&s, id) == (320, 240)
+    });
+    resize(&s, "set-window-height", "360");
+    s.wait_until("the width to follow the height", || {
+        window_size(&s, id) == (480, 360)
+    });
+
+    // In the bottom right quarter, the snap keeps the bottom edge in place.
+    let outputs = s.niri(&["outputs"]);
+    let screen = &outputs.as_object().unwrap().values().next().unwrap()["logical"];
+    let (w, h) = (
+        screen["width"].as_u64().unwrap(),
+        screen["height"].as_u64().unwrap(),
+    );
+    s.run(
+        "niri",
+        &[
+            "msg",
+            "action",
+            "move-floating-window",
+            "--id",
+            &id.to_string(),
+            "-x",
+            &(w - 700).to_string(),
+            "-y",
+            &(h - 400).to_string(),
+        ],
+    );
+    let bottom = |s: &Session| {
+        let windows = s.niri(&["windows"]);
+        let window = windows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == id)
+            .unwrap();
+        let layout = &window["layout"];
+        layout["tile_pos_in_workspace_view"][1].as_f64().unwrap()
+            + layout["tile_size"][1].as_f64().unwrap()
+    };
+    let before = bottom(&s);
+    resize(&s, "set-window-width", "640");
+    s.wait_until("the height to follow, its bottom edge in place", || {
+        window_size(&s, id) == (640, 480) && (bottom(&s) - before).abs() < 1.0
+    });
+}
+
+#[test]
+fn the_scratchpad_hides_a_window_and_shows_it_where_you_are() {
+    let Some(mut s) = Session::start(&reviews()) else {
+        return;
+    };
+    fill(&mut s, "1");
+    s.open_window();
+    let scratched = newest_window(&s);
+
+    // Mod+Shift+.: floated and hidden.
+    s.run("niri-workspaces", &["scratch"]);
+    assert_eq!(workspace_of(&s, scratched).as_deref(), Some("stash"));
+    let window = s
+        .niri(&["windows"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == scratched)
+        .cloned()
+        .unwrap();
+    assert_eq!(window["is_floating"], true);
+
+    // Mod+. shows it on the focused workspace, focused, and hides it again.
+    s.run("niri-workspaces", &["focus", "4"]);
+    s.run("niri-workspaces", &["show"]);
+    assert_eq!(workspace_of(&s, scratched).as_deref(), Some("4"));
+    assert_eq!(s.niri(&["focused-window"])["id"], scratched);
+    s.run("niri-workspaces", &["show"]);
+    assert_eq!(workspace_of(&s, scratched).as_deref(), Some("stash"));
+}
+
 #[test]
 fn clicking_a_cell_goes_to_that_number() {
     let Some(mut s) = Session::start(&reviews()) else {
