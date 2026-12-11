@@ -7,16 +7,18 @@ or is on screen, is unique across outputs, and is created where you go to it.
   niri-workspaces scratch [--sticky ...]   float the focused window and hide it
       in the scratchpad, the workspace "stash"
   niri-workspaces show [--sticky ...]      hide the scratchpad windows on the
-      focused workspace, else bring the next one there; windows matching a
-      --sticky are scratchpad windows too, brought without focus
+      focused workspace, else bring the next one there, hidden or shown on
+      another, as far from the same screen corner as where it was last seen;
+      windows matching a --sticky are scratchpad windows too, brought without focus
   niri-workspaces watch [--assign APP_ID_REGEX=N]... [--sticky APP_ID_REGEX=TITLE_REGEX]...
       keep it so: drop the name of an empty workspace left behind, give the
       lowest free number to an unnamed one that gets a window or is shown,
       send new matching windows to N, keep floating windows matching a
-      --sticky on the focused workspace unless hidden and at the aspect ratio
-      they opened with, and leave "stash" when it gets focus; numbering waits
-      for the overview to close, so workspaces do not move under the pointer
-      while scrolling it
+      --sticky on the workspace their screen shows unless hidden, even when
+      their workspace moves to another screen, and at the aspect ratio they
+      opened with, and leave "stash" when it gets focus;
+      numbering waits for the overview to close, so workspaces do not move
+      under the pointer while scrolling it
 
 Talks to niri's socket rather than `niri msg`, which reads "1" as an index.
 """
@@ -95,14 +97,15 @@ def sort():
 
 def find(wss, name):
     """The workspace named `name`, else an empty unnamed one to name so: niri
-    keeps one at the end of each output. True when it has to be named."""
+    keeps one at the end of each output, but not after an empty named one,
+    which is then renamed. True when it has to be named."""
     for ws in wss:
         if ws["name"] == name:
             return ws, False
     output = next(ws for ws in wss if ws["is_focused"])["output"]
     blank = [
         ws for ws in wss if ws["output"] == output and ws["name"] is None and empty(ws)
-    ]
+    ] or [ws for ws in wss if ws["output"] == output and empty(ws)]
     return max(blank, key=lambda ws: ws["idx"]), True
 
 
@@ -177,30 +180,43 @@ def scratchpad_file():
     return os.path.join(os.environ["XDG_RUNTIME_DIR"], "niri-scratchpad.json")
 
 
-def members(windows, sticky):
-    """The scratchpad's windows, in the order `show` brings them: those sent
-    there that are still floating, then the sticky ones."""
+def load():
+    """The ids sent to the scratchpad, in order, and where each was last seen
+    before it was hidden (see `spot`)."""
     try:
         with open(scratchpad_file()) as f:
-            ids = json.load(f)
+            data = json.load(f)
     except FileNotFoundError:
-        ids = []
+        data = {}
+    spots = {int(i): spot for i, spot in data.get("spots", {}).items()}
+    return data.get("order", []), spots
+
+
+def save(order, spots):
+    with open(scratchpad_file(), "w") as f:
+        json.dump(
+            {"order": order, "spots": {i: spots[i] for i in order if i in spots}}, f
+        )
+
+
+def members(windows, sticky, ids):
+    """The scratchpad's windows, in the order `show` brings them: those of
+    `ids` still floating, then the sticky ones."""
     floating = {w["id"]: w for w in windows if w["is_floating"]}
     order = [i for i in ids if i in floating]
     order += [i for i, w in floating.items() if i not in order and matches(sticky, w)]
     return order
 
 
-def save(order):
-    with open(scratchpad_file(), "w") as f:
-        json.dump(order, f)
-
-
-def hide(ids):
-    target, new = find(workspaces(), STASH)
+def hide(ids, spots):
+    wss = workspaces()
+    windows = {w["id"]: w for w in request("Windows")["Windows"]}
+    target, new = find(wss, STASH)
     if new:
         action("SetWorkspaceName", name=STASH, workspace=ref(target))
     for i in ids:
+        if (where := spot(windows[i], wss)) is not None:
+            spots[i] = where
         action("MoveWindowToWorkspace", window_id=i, reference=ref(target), focus=False)
 
 
@@ -212,11 +228,12 @@ def scratch(sticky):
     if not window["is_floating"]:
         action("ToggleWindowFloating", id=window["id"])
         window["is_floating"] = True
-    order = members(windows, sticky)
+    ids, spots = load()
+    order = members(windows, sticky, ids)
     if window["id"] not in order:
         order.append(window["id"])
-    hide([window["id"]])
-    save(order)
+    hide([window["id"]], spots)
+    save(order, spots)
 
 
 def show(sticky):
@@ -224,22 +241,26 @@ def show(sticky):
     focused = next(ws for ws in wss if ws["is_focused"])
     stash = {ws["id"] for ws in wss if ws["name"] == STASH}
     windows = {w["id"]: w for w in request("Windows")["Windows"]}
-    order = members(windows.values(), sticky)
+    ids, spots = load()
+    order = members(windows.values(), sticky, ids)
     here = [i for i in order if windows[i]["workspace_id"] == focused["id"]]
     if here:
-        hide(here)
+        hide(here, spots)
     elif order:
         # A hidden one first, else one shown on another workspace.
         i = next((i for i in order if windows[i]["workspace_id"] in stash), order[0])
+        where = spot(windows[i], wss) or spots.get(i)
         action(
             "MoveWindowToWorkspace", window_id=i, reference=ref(focused), focus=False
         )
+        if where is not None:
+            place(i, where, focused["output"])
         if not matches(sticky, windows[i]):
             action("FocusWindow", id=i)
         # Last in line, so the next `show` brings another.
         order.remove(i)
         order.append(i)
-    save(order)
+    save(order, spots)
 
 
 def tidy(assign, seen):
@@ -280,21 +301,67 @@ def tidy(assign, seen):
     sort()
 
 
-def follow(sticky):
-    """Bring the floating windows matching `sticky` to the focused workspace,
-    unless hidden, and leave the stash for the workspace above when focused."""
-    wss = workspaces()
-    target = next((ws for ws in wss if ws["is_focused"]), None)
-    if target is None:
+def spot(window, wss):
+    """Which corner of its screen the window is nearest, and how far from it,
+    or None when its workspace is not shown (niri gives it no position)."""
+    layout = window["layout"]
+    pos = layout["tile_pos_in_workspace_view"]
+    output = next(
+        (ws["output"] for ws in wss if ws["id"] == window["workspace_id"]), None
+    )
+    if pos is None or output is None:
+        return None
+    screen = request("Outputs")["Outputs"][output]["logical"]
+    (x, y), (w, h) = pos, layout["tile_size"]
+    right = x + w / 2 > screen["width"] / 2
+    bottom = y + h / 2 > screen["height"] / 2
+    return [
+        right,
+        bottom,
+        screen["width"] - x - w if right else x,
+        screen["height"] - y - h if bottom else y,
+    ]
+
+
+def place(window_id, where, output):
+    """Move a window shown on `output` to the corner and distance of `where`."""
+    right, bottom, dx, dy = where
+    window = next(w for w in request("Windows")["Windows"] if w["id"] == window_id)
+    layout = window["layout"]
+    if layout["tile_pos_in_workspace_view"] is None:
         return
-    if target["name"] == STASH:
+    screen = request("Outputs")["Outputs"][output]["logical"]
+    (x, y), (w, h) = layout["tile_pos_in_workspace_view"], layout["tile_size"]
+    want_x = screen["width"] - w - dx if right else dx
+    want_y = screen["height"] - h - dy if bottom else dy
+    action(
+        "MoveFloatingWindow",
+        id=window_id,
+        x={"AdjustFixed": want_x - x},
+        y={"AdjustFixed": want_y - y},
+    )
+
+
+def follow(sticky):
+    """Bring the floating windows matching `sticky` to the workspace their
+    screen shows, unless hidden, and leave the stash for the workspace above
+    when focused."""
+    wss = workspaces()
+    focused = next((ws for ws in wss if ws["is_focused"]), None)
+    if focused is not None and focused["name"] == STASH:
         action("FocusWorkspaceUp")
         return
-    hidden = {ws["id"] for ws in wss if ws["name"] == STASH}
+    by_id = {ws["id"]: ws for ws in wss}
+    shown = {ws["output"]: ws for ws in wss if ws["is_active"]}
     for window in request("Windows")["Windows"]:
+        source = by_id.get(window["workspace_id"])
+        if source is None or source["name"] == STASH or source["is_active"]:
+            continue
+        target = shown.get(source["output"])
         if (
-            window["is_floating"]
-            and window["workspace_id"] not in (None, target["id"], *hidden)
+            target is not None
+            and target["name"] != STASH
+            and window["is_floating"]
             and matches(sticky, window)
         ):
             action(
@@ -305,10 +372,56 @@ def follow(sticky):
             )
 
 
+def keep_screens(sticky, last):
+    """Send the floating windows matching `sticky` whose workspace moved to
+    another screen back to the one it left, at the same corner: only the
+    scratchpad changes their screen. `last` holds each one's workspace, screen
+    and `spot` as last seen."""
+    wss = workspaces()
+    by_id = {ws["id"]: ws for ws in wss}
+    shown = {ws["output"]: ws for ws in wss if ws["is_active"]}
+    windows = [
+        w
+        for w in request("Windows")["Windows"]
+        if w["is_floating"] and matches(sticky, w)
+    ]
+    for window in windows:
+        workspace = by_id.get(window["workspace_id"])
+        if workspace is None or workspace["name"] == STASH:
+            continue
+        output = workspace["output"]
+        before = last.get(window["id"])
+        # Same workspace on another screen: the workspace moved, not the window.
+        if before is not None and before[0] == workspace["id"] and before[1] != output:
+            target = shown.get(before[1])
+            if target is not None and target["name"] != STASH:
+                action(
+                    "MoveWindowToWorkspace",
+                    window_id=window["id"],
+                    reference=ref(target),
+                    focus=False,
+                )
+                if before[2] is not None:
+                    place(window["id"], before[2], before[1])
+                last[window["id"]] = (target["id"], before[1], before[2])
+                continue
+        where = spot(window, wss)
+        # A workspace not shown gives no position: keep the last one seen.
+        if where is not None or before is None or before[0] != workspace["id"]:
+            last[window["id"]] = (workspace["id"], output, where)
+    for gone in last.keys() - {w["id"] for w in windows}:
+        del last[gone]
+
+
 def snap(sticky, sizes):
     """Keep the floating windows matching `sticky` at the aspect ratio they
     opened with (a PiP's is its video's): the side changed since `sizes` last
-    saw them holds, else the width, and so does the corner nearest the screen's."""
+    saw them holds, else the width. Resized (Mod+R, the mouse, or to keep the
+    ratio), they keep the distance to the screen corner they were nearest:
+    niri resizes from the top left. `sizes` holds each one's size, ratio and
+    `spot` as last seen."""
+    wss = workspaces()
+    output_of = {ws["id"]: ws["output"] for ws in wss}
     windows = [
         w
         for w in request("Windows")["Windows"]
@@ -316,7 +429,7 @@ def snap(sticky, sizes):
     ]
     for window in windows:
         layout = window["layout"]
-        old = layout["window_size"]
+        old = tuple(layout["window_size"])
         width, height = old
         before = sizes.get(window["id"])
         ratio = width / height if before is None else before[2]
@@ -327,26 +440,31 @@ def snap(sticky, sizes):
         elif abs(height - width / ratio) > 1:
             height = round(width / ratio)
             action("SetWindowHeight", id=window["id"], change={"SetFixed": height})
-        sizes[window["id"]] = (width, height, ratio)
-        # niri resizes from the top left: move it so the other corner holds.
-        pos = layout["tile_pos_in_workspace_view"]
-        if (width, height) != tuple(old) and pos is not None:
-            output = next(
-                ws["output"]
-                for ws in workspaces()
-                if ws["id"] == window["workspace_id"]
-            )
-            screen = request("Outputs")["Outputs"][output]["logical"]
-            tile_w, tile_h = layout["tile_size"]
-            right = pos[0] + tile_w / 2 > screen["width"] / 2
-            bottom = pos[1] + tile_h / 2 > screen["height"] / 2
-            if right or bottom:
+        where = spot(window, wss)
+        anchor = None if before is None else before[3]
+        if (
+            where is not None
+            and anchor is not None
+            and (width, height) != (before[0], before[1])
+        ):
+            right, bottom, dx, dy = anchor
+            screen = request("Outputs")["Outputs"][output_of[window["workspace_id"]]]
+            screen = screen["logical"]
+            x, y = layout["tile_pos_in_workspace_view"]
+            # The tile is the window and its border; the border keeps its size.
+            tile_w = layout["tile_size"][0] - old[0] + width
+            tile_h = layout["tile_size"][1] - old[1] + height
+            want_x = screen["width"] - tile_w - dx if right else dx
+            want_y = screen["height"] - tile_h - dy if bottom else dy
+            if abs(want_x - x) > 0.5 or abs(want_y - y) > 0.5:
                 action(
                     "MoveFloatingWindow",
                     id=window["id"],
-                    x={"AdjustFixed": old[0] - width if right else 0},
-                    y={"AdjustFixed": old[1] - height if bottom else 0},
+                    x={"AdjustFixed": want_x - x},
+                    y={"AdjustFixed": want_y - y},
                 )
+            where = anchor
+        sizes[window["id"]] = (width, height, ratio, where or anchor)
     for gone in sizes.keys() - {w["id"] for w in windows}:
         del sizes[gone]
 
@@ -358,6 +476,8 @@ def watch(assign, sticky):
         sel.register(sock, selectors.EVENT_READ)
         seen = {w["id"] for w in request("Windows")["Windows"]}
         follow(sticky)
+        last = {}
+        keep_screens(sticky, last)
         sizes = {}
         snap(sticky, sizes)
         tidy(assign, seen)
@@ -375,6 +495,8 @@ def watch(assign, sticky):
                     return 1
                 # Not debounced: the window should be there when the switch ends.
                 follow(sticky)
+                if sticky:
+                    keep_screens(sticky, last)
                 now = time.monotonic()
                 if due is None:
                     due = now + 0.2

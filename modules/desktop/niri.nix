@@ -315,6 +315,8 @@ in
           Mod+Comma  { consume-window-into-column; }
           Mod+Period { spawn ${scratchpad "show"}; }
           Mod+Shift+Period { spawn ${scratchpad "scratch"}; }
+          Mod+Grave { spawn ${scratchpad "show"}; }
+          Mod+Shift+Grave { spawn ${scratchpad "scratch"}; }
 
           Mod+R { switch-preset-column-width; }
           Mod+Shift+R { switch-preset-window-height; }

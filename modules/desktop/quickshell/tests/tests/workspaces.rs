@@ -207,6 +207,23 @@ fn the_watcher_numbers_what_each_output_shows() {
 }
 
 #[test]
+fn going_to_a_number_from_a_screen_showing_only_an_empty_number() {
+    let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
+        return;
+    };
+    s.spawn("niri-workspaces", &["watch"]);
+    s.wait_until("both outputs to show a number", || {
+        let mut names = numbers(&s);
+        names.sort();
+        names == ["1", "2"]
+    });
+    // niri keeps no empty workspace after the 2 the second screen shows.
+    s.run("niri", &["msg", "action", "focus-monitor-next"]);
+    s.run("niri-workspaces", &["focus", "4"]);
+    assert_eq!(focused(&s).as_deref(), Some("4"));
+}
+
+#[test]
 fn an_empty_number_shown_on_another_output_stays() {
     let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
         return;
@@ -366,8 +383,162 @@ fn window_size(s: &Session, id: u64) -> (u64, u64) {
     (size[0].as_u64().unwrap(), size[1].as_u64().unwrap())
 }
 
+/// The window's distance to the right and bottom edges of its output.
+fn to_bottom_right(s: &Session, id: u64) -> (f64, f64) {
+    let windows = s.niri(&["windows"]);
+    let window = windows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == id)
+        .unwrap();
+    let output = workspaces(s)
+        .into_iter()
+        .find(|ws| ws["id"] == window["workspace_id"])
+        .unwrap()["output"]
+        .clone();
+    let screen = s.niri(&["outputs"])[output.as_str().unwrap()]["logical"].clone();
+    let f = |v: &Value| v.as_f64().unwrap();
+    let layout = &window["layout"];
+    let pos = &layout["tile_pos_in_workspace_view"];
+    let size = &layout["tile_size"];
+    (
+        f(&screen["width"]) - f(&pos[0]) - f(&size[0]),
+        f(&screen["height"]) - f(&pos[1]) - f(&size[1]),
+    )
+}
+
+fn output_of(s: &Session, id: u64) -> Option<String> {
+    let windows = s.niri(&["windows"]);
+    let window = windows.as_array().unwrap().iter().find(|w| w["id"] == id)?;
+    let ws = workspaces(s);
+    let ws = ws.iter().find(|w| w["id"] == window["workspace_id"])?;
+    ws["output"].as_str().map(str::to_owned)
+}
+
+const STICKY: &str = r"--sticky=^org\.quickshell$=";
+
+/// Two screens, the second half the size of the first in logical pixels, and a
+/// sticky window near the first's bottom right corner on 1, watched. Returns
+/// the window and the second screen.
+fn two_screens_and_a_sticky_window(s: &mut Session) -> (u64, String) {
+    let outputs = s.niri(&["outputs"]);
+    let second = outputs.as_object().unwrap().keys().max().unwrap().clone();
+    s.run("niri", &["msg", "output", &second, "scale", "2"]);
+    fill(s, "1");
+    s.open_window();
+    let id = newest_window(s);
+    let id_s = id.to_string();
+    s.run(
+        "niri",
+        &["msg", "action", "toggle-window-floating", "--id", &id_s],
+    );
+    s.run(
+        "niri",
+        &[
+            "msg",
+            "action",
+            "move-floating-window",
+            "--id",
+            &id_s,
+            "-x",
+            "1500",
+            "-y",
+            "800",
+        ],
+    );
+    s.spawn("niri-workspaces", &["watch", STICKY]);
+    s.wait_until("the watcher to start", || {
+        std::fs::read_to_string(s.path("niri-workspaces.log")).is_ok_and(|l| l.contains("watching"))
+    });
+    (id, second)
+}
+
+/// Waits for the window on `output`, as far from its bottom right corner as `before`.
+fn wait_for_corner(s: &Session, id: u64, output: &str, before: (f64, f64)) {
+    s.wait_until("it to keep its corner on the other screen", || {
+        let after = to_bottom_right(s, id);
+        output_of(s, id).as_deref() == Some(output)
+            && (after.0 - before.0).abs() < 1.0
+            && (after.1 - before.1).abs() < 1.0
+    });
+}
+
 #[test]
-fn sticky_floating_windows_keep_their_first_ratio_on_the_side_resized() {
+fn sticky_floating_windows_stay_on_their_screen() {
+    let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
+        return;
+    };
+    let (id, _) = two_screens_and_a_sticky_window(&mut s);
+
+    // Switches on the other screen leave it where it is. A window on 2 there,
+    // so niri keeps an empty workspace after it for 4; Mod+K back to 2: the
+    // watcher follows on the event, before it drops the 4 left empty.
+    s.run("niri", &["msg", "action", "focus-monitor-next"]);
+    s.open_window();
+    s.run("niri-workspaces", &["focus", "4"]);
+    s.run("niri", &["msg", "action", "focus-workspace-up"]);
+    s.wait_until("the watcher to drop 4", || {
+        !numbers(&s).contains(&"4".to_owned())
+    });
+    assert_eq!(workspace_of(&s, id).as_deref(), Some("1"));
+
+    // A switch on its own screen takes it along.
+    s.run("niri", &["msg", "action", "focus-monitor-previous"]);
+    s.run("niri-workspaces", &["focus", "3"]);
+    s.wait_until("it to follow to 3", || {
+        workspace_of(&s, id).as_deref() == Some("3")
+    });
+}
+
+#[test]
+fn the_scratchpad_brings_a_window_shown_on_another_screen_to_the_same_corner() {
+    let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
+        return;
+    };
+    let (id, second) = two_screens_and_a_sticky_window(&mut s);
+    let before = to_bottom_right(&s, id);
+
+    s.run("niri", &["msg", "action", "focus-monitor-next"]);
+    s.run("niri-workspaces", &["show", STICKY]);
+    wait_for_corner(&s, id, &second, before);
+}
+
+#[test]
+fn the_scratchpad_brings_a_window_hidden_on_another_screen_to_the_same_corner() {
+    let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
+        return;
+    };
+    let (id, second) = two_screens_and_a_sticky_window(&mut s);
+    let before = to_bottom_right(&s, id);
+
+    s.run("niri-workspaces", &["show", STICKY]);
+    assert_eq!(workspace_of(&s, id).as_deref(), Some("stash"));
+    s.run("niri", &["msg", "action", "focus-monitor-next"]);
+    s.run("niri-workspaces", &["show", STICKY]);
+    wait_for_corner(&s, id, &second, before);
+}
+
+#[test]
+fn a_sticky_window_stays_on_its_screen_when_its_workspace_moves() {
+    let Some(mut s) = Session::start_with_outputs(&reviews(), 2) else {
+        return;
+    };
+    let (id, _) = two_screens_and_a_sticky_window(&mut s);
+    let first = output_of(&s, id).unwrap();
+    let before = to_bottom_right(&s, id);
+
+    s.run("niri", &["msg", "action", "move-workspace-to-monitor-next"]);
+    wait_for_corner(&s, id, &first, before);
+    assert_ne!(
+        workspace_of(&s, id).as_deref(),
+        Some("1"),
+        "1 moved without it"
+    );
+}
+
+#[test]
+fn sticky_floating_windows_keep_their_first_ratio_and_corner_when_resized() {
     let Some(mut s) = Session::start(&reviews()) else {
         return;
     };
@@ -389,30 +560,12 @@ fn sticky_floating_windows_keep_their_first_ratio_on_the_side_resized() {
             &["msg", "action", what, "--id", &id.to_string(), px],
         );
     };
-    // 4:3 when the watcher first sees it.
+    // 4:3 when the watcher first sees it, in the bottom right quarter.
     resize(&s, "set-window-width", "400");
     resize(&s, "set-window-height", "300");
     s.wait_until("the window to be 400x300", || {
         window_size(&s, id) == (400, 300)
     });
-    s.spawn(
-        "niri-workspaces",
-        &["watch", r"--sticky=^org\.quickshell$="],
-    );
-    s.wait_until("the watcher to start", || {
-        std::fs::read_to_string(s.path("niri-workspaces.log")).is_ok_and(|l| l.contains("watching"))
-    });
-
-    resize(&s, "set-window-width", "320");
-    s.wait_until("the height to follow the width", || {
-        window_size(&s, id) == (320, 240)
-    });
-    resize(&s, "set-window-height", "360");
-    s.wait_until("the width to follow the height", || {
-        window_size(&s, id) == (480, 360)
-    });
-
-    // In the bottom right quarter, the snap keeps the bottom edge in place.
     let outputs = s.niri(&["outputs"]);
     let screen = &outputs.as_object().unwrap().values().next().unwrap()["logical"];
     let (w, h) = (
@@ -433,22 +586,34 @@ fn sticky_floating_windows_keep_their_first_ratio_on_the_side_resized() {
             &(h - 400).to_string(),
         ],
     );
-    let bottom = |s: &Session| {
-        let windows = s.niri(&["windows"]);
-        let window = windows
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|w| w["id"] == id)
-            .unwrap();
-        let layout = &window["layout"];
-        layout["tile_pos_in_workspace_view"][1].as_f64().unwrap()
-            + layout["tile_size"][1].as_f64().unwrap()
+    s.spawn("niri-workspaces", &["watch", STICKY]);
+    s.wait_until("the watcher to start", || {
+        std::fs::read_to_string(s.path("niri-workspaces.log")).is_ok_and(|l| l.contains("watching"))
+    });
+    let corner = to_bottom_right(&s, id);
+    let kept = |s: &Session| {
+        let now = to_bottom_right(s, id);
+        (now.0 - corner.0).abs() < 1.0 && (now.1 - corner.1).abs() < 1.0
     };
-    let before = bottom(&s);
-    resize(&s, "set-window-width", "640");
-    s.wait_until("the height to follow, its bottom edge in place", || {
-        window_size(&s, id) == (640, 480) && (bottom(&s) - before).abs() < 1.0
+
+    resize(&s, "set-window-width", "320");
+    s.wait_until("the height to follow the width, its corner kept", || {
+        window_size(&s, id) == (320, 240) && kept(&s)
+    });
+    resize(&s, "set-window-height", "360");
+    s.wait_until("the width to follow the height, its corner kept", || {
+        window_size(&s, id) == (480, 360) && kept(&s)
+    });
+
+    // Mod+R: a preset width, the height following, the corner kept.
+    s.run(
+        "niri",
+        &["msg", "action", "focus-window", "--id", &id.to_string()],
+    );
+    s.run("niri", &["msg", "action", "switch-preset-column-width"]);
+    s.wait_until("a preset width at 4:3, its corner kept", || {
+        let (width, height) = window_size(&s, id);
+        width != 480 && (height as f64 - width as f64 * 3.0 / 4.0).abs() <= 1.0 && kept(&s)
     });
 }
 

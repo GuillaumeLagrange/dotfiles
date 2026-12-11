@@ -217,13 +217,17 @@ side.
   showing an unnamed workspace (at niri's start, or once its last one moved to another output) the lowest free
   number, sorts each output's numbers, and sends windows to the workspace `niri.assignWorkspace` gives their app
   id (`--assign`; Signal/Spotify to 5 everywhere, hosts add theirs), and keeps floating windows matching a
-  `--sticky=APP_ID_REGEX=TITLE_REGEX` on the focused workspace and at the aspect ratio they opened with (a PiP's
-  is its video's, so its window rule sets no size), the side resized last kept and the corner nearest the
-  screen's in place, 0.3s after events stop so it does not fight a drag (Firefox's Picture-in-Picture; niri has
-  no sticky windows, niri#932, nor aspect ratios). An i3-like scratchpad: Mod+Shift+. floats the focused window and hides it on the
-  workspace `stash` (never in the bar; the watcher leaves it when it gets focus), Mod+. hides the scratchpad
-  windows on the focused workspace, else brings the next one there; sticky windows are in it too, brought
-  without focus. Membership is in `$XDG_RUNTIME_DIR/niri-scratchpad.json`. It talks to niri's socket by
+  `--sticky=APP_ID_REGEX=TITLE_REGEX` on the workspace their screen shows, there even when their workspace moves
+  to another screen (only the scratchpad changes their screen), and at the aspect ratio they opened
+  with (a PiP's is its video's, so its window rule sets no size), the side resized last kept; any resize (Mod+R,
+  the mouse, the ratio's) keeps the distance to the screen corner they were nearest, 0.3s after events stop so
+  it does not fight a drag (Firefox's
+  Picture-in-Picture; niri has no sticky windows, niri#932, nor aspect ratios). An i3-like scratchpad:
+  Mod+Shift+. (or Mod+Shift+`) floats the focused window and hides it on the workspace `stash` (never in the
+  bar; the watcher leaves it when it gets focus), Mod+. (or Mod+`) hides the scratchpad windows on the focused
+  workspace, else brings the next one there, hidden or shown on another screen, as far from the same screen
+  corner as where it was last seen; sticky windows are in it too, brought without focus. Membership and where
+  each window was hidden from are in `$XDG_RUNTIME_DIR/niri-scratchpad.json`. It talks to niri's socket by
   id: `niri msg` reads a name like "1" as an index. Tests: `modules/desktop/quickshell/tests/tests/workspaces.rs`.
 - quickshell status bar (`modules/desktop/quickshell/`) — see `modules/desktop/quickshell/AGENTS.md`.
 - launcher (`launcher.nix`, `pkgs/launcher/`, the bar's `popups/Launcher.qml`): a centered picker drawn by
