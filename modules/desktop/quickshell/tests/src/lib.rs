@@ -162,10 +162,11 @@ impl Session {
             &format!("printf '%s\\n' \"$*\" >> {}\n", p("open-url.log")),
         );
 
-        // The layout is pinned: niri would take the host's from localed.
+        // The layout is pinned: niri would take the host's from localed. Hot corners are off:
+        // `point_at` parks the virtual pointer in the top-left corner, which opens the overview.
         std::fs::write(
             root.join("niri.kdl"),
-            "input {\n    keyboard {\n        xkb {\n            layout \"us\"\n        }\n    }\n}\nhotkey-overlay {\n    skip-at-startup\n}\nanimations {\n    off\n}\n",
+            "input {\n    keyboard {\n        xkb {\n            layout \"us\"\n        }\n    }\n}\nhotkey-overlay {\n    skip-at-startup\n}\nanimations {\n    off\n}\ngestures {\n    hot-corners {\n        off\n    }\n}\n",
         )
         .unwrap();
 

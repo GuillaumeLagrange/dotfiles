@@ -36,8 +36,18 @@
         ];
       };
 
+      # niri's main (the `niri-src` input) for its spawn fix: niri 26.04 spawns through a
+      # short-lived helper whose exit kills bwrap --die-with-parent apps like Steam (niri-wm/niri#2463).
       # One patch per feature, in the order they apply.
       niri = prev.niri.overrideAttrs (old: {
+        version = "26.04-unstable-${builtins.substring 0 8 inputs.niri-src.lastModifiedDate}";
+        src = inputs.niri-src;
+        cargoHash = "sha256-al1roOd4uqpldF7vlPK9BO2KUZ7xvMpq1VMsr88cM0k=";
+        env = old.env // {
+          NIRI_BUILD_COMMIT = builtins.substring 0 8 inputs.niri-src.rev;
+        };
+        # versionCheckHook looks for `version` in `niri --version`, which says 26.04 on main.
+        doInstallCheck = false;
         patches = (old.patches or [ ]) ++ [
           ./niri/hot-corner-delay.patch # hot-corners { delay-ms }
           ./niri/hot-corner-barrier.patch # hot-corners { barrier; barrier-corners }

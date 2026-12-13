@@ -28,10 +28,10 @@ index eb883b8..c8d422b 100644
 +    pub bottom_right: bool,
  }
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index c65aa3c..359d868 100644
+index 408dae9..6caa6f2 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -753,6 +753,10 @@ mod tests {
+@@ -1246,6 +1246,10 @@ mod tests {
                      bottom-left
                      bottom-right
                      delay-ms 150
@@ -42,7 +42,7 @@ index c65aa3c..359d868 100644
                  }
              }
  
-@@ -1195,6 +1199,13 @@ mod tests {
+@@ -1712,6 +1716,13 @@ mod tests {
                                  bottom_left: true,
                                  bottom_right: true,
                                  delay_ms: 150,
@@ -56,7 +56,7 @@ index c65aa3c..359d868 100644
                              },
                          ),
                          layout: None,
-@@ -1663,6 +1674,13 @@ mod tests {
+@@ -2190,6 +2201,13 @@ mod tests {
                      bottom_left: false,
                      bottom_right: false,
                      delay_ms: 0,
@@ -71,10 +71,10 @@ index c65aa3c..359d868 100644
              },
              overview: Overview {
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index 93c1ccb..b847649 100644
+index b1f2ff9..2987ae3 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -2518,6 +2518,16 @@ impl State {
+@@ -3180,6 +3180,16 @@ impl State {
              }
          }
  
@@ -88,14 +88,14 @@ index 93c1ccb..b847649 100644
 +            }
 +        }
 +
+         new_pos = self.maybe_clamp_to_window_grabbing_mouse(new_pos);
+ 
          if let Some(output) = self.niri.screenshot_ui.selection_output() {
-             let geom = self.niri.global_space.output_geometry(output).unwrap();
-             let mut point = (new_pos - geom.loc.to_f64())
 diff --git a/src/niri.rs b/src/niri.rs
-index e5e709a..befcff7 100644
+index c0b0746..005cee1 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -3067,6 +3067,19 @@ impl Niri {
+@@ -3551,6 +3551,19 @@ impl Niri {
              .unwrap_or(config.gestures.hot_corners)
      }
  
@@ -115,7 +115,7 @@ index e5e709a..befcff7 100644
      /// Toggles the overview once the pointer has stayed `delay-ms` in the hot corner.
      pub fn enter_hot_corner(&mut self, output: &Output) {
          if let Some(token) = self.hot_corner_timer.take() {
-@@ -3094,6 +3107,63 @@ impl Niri {
+@@ -3578,6 +3591,63 @@ impl Niri {
          self.hot_corner_timer = Some(token);
      }
  
@@ -179,7 +179,7 @@ index e5e709a..befcff7 100644
      fn is_inside_hot_corner(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
          let hot_corners = self.hot_corners(output);
  
-@@ -3110,21 +3180,18 @@ impl Niri {
+@@ -3594,21 +3664,18 @@ impl Niri {
              Rectangle::new(corner, Size::new(1., 1.)).contains(pos)
          };
  

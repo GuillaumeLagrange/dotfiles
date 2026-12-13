@@ -1,8 +1,8 @@
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index b847649..02d797b 100644
+index 2987ae3..2b1fc9b 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -2848,6 +2848,19 @@ impl State {
+@@ -3555,6 +3555,19 @@ impl State {
                  }
              }
  
@@ -19,6 +19,6 @@ index b847649..02d797b 100644
 +                }
 +            }
 +
-             if button == Some(MouseButton::Middle) && !pointer.is_grabbed() {
-                 let mod_down = modifiers_from_state(mods).contains(mod_key.to_modifiers());
-                 if mod_down {
+             if button == Some(MouseButton::Middle)
+                 && !pointer.is_grabbed()
+                 && mod_down

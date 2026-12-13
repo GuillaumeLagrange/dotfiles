@@ -1,9 +1,13 @@
 NIRI_HEADLESS=N starts niri on its headless backend, which upstream only
-reaches from its own tests, with N 1920x1080 outputs.
+reaches from its own tests, with N 1920x1080 outputs. That backend draws
+nothing, so no surface gets a frame callback from a render: a 60 Hz timer
+sends them, as if each surface had been drawn on its output.
 
+diff --git a/src/main.rs b/src/main.rs
+index dc74852..7938efe 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -174,17 +174,26 @@
+@@ -199,17 +199,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      // Increase the buffer size so that it's harder to crash a frozen client with a 1000 Hz mouse.
      set_default_max_buffer_size(&display, 1024 * 1024);
  
@@ -21,11 +25,36 @@ reaches from its own tests, with N 1920x1080 outputs.
      .unwrap();
  
 +    if headless {
-+        let State { backend, niri } = &mut state;
++        let State { backend, niri, .. } = &mut state;
 +        let outputs = env::var("NIRI_HEADLESS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
 +        for n in 1..=outputs {
 +            backend.headless().add_output(niri, n, (1920, 1080));
 +        }
++
++        // Nothing is drawn, so no surface gets the frame callbacks a render sends: send them
++        // at 60 Hz, as if each surface had been drawn on its output.
++        let tick = std::time::Duration::from_micros(16_667);
++        event_loop
++            .handle()
++            .insert_source(
++                calloop::timer::Timer::from_duration(tick),
++                move |_, _, state| {
++                    let time = niri::utils::get_monotonic_time();
++                    let outputs: Vec<_> = state.niri.global_space.outputs().cloned().collect();
++                    for output in &outputs {
++                        for layer in smithay::desktop::layer_map_for_output(output).layers() {
++                            layer.send_frame(output, time, None, |_, _| Some(output.clone()));
++                        }
++                    }
++                    if let Some(output) = outputs.first() {
++                        state.niri.layout.with_windows_mut(|mapped, _| {
++                            mapped.send_frame(output, time, None, |_, _| Some(output.clone()));
++                        });
++                    }
++                    calloop::timer::TimeoutAction::ToDuration(tick)
++                },
++            )
++            .unwrap();
 +    }
 +
      // Set WAYLAND_DISPLAY for children.

@@ -1,5 +1,5 @@
 diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
-index 0aa3cb4..ff31bd1 100644
+index aaa788f..15668da 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
 @@ -119,6 +119,16 @@ pub enum Request {
@@ -29,10 +29,10 @@ index 0aa3cb4..ff31bd1 100644
  
  /// Overview information.
 diff --git a/src/ipc/server.rs b/src/ipc/server.rs
-index db71da6..8fac313 100644
+index f165555..ff86580 100644
 --- a/src/ipc/server.rs
 +++ b/src/ipc/server.rs
-@@ -34,7 +34,7 @@ use crate::backend::IpcOutputMap;
+@@ -36,7 +36,7 @@ use crate::handlers::image_copy_capture::{source_mapped_id, source_output};
  use crate::input::pick_window_grab::PickWindowGrab;
  use crate::layout::workspace::WorkspaceId;
  use crate::niri::State;
@@ -41,7 +41,7 @@ index db71da6..8fac313 100644
  use crate::window::Mapped;
  
  // If an event stream client fails to read events fast enough that we accumulate more than this
-@@ -455,6 +455,29 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+@@ -459,6 +459,29 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
              let casts = state.casts.casts.values().cloned().collect();
              Response::Casts(casts)
          }
@@ -72,10 +72,10 @@ index db71da6..8fac313 100644
  
      Ok(response)
 diff --git a/src/niri.rs b/src/niri.rs
-index befcff7..8aaa437 100644
+index 005cee1..14bfece 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -2017,6 +2017,25 @@ impl State {
+@@ -2359,6 +2359,25 @@ impl State {
          self.niri.queue_redraw_all();
      }
  
@@ -101,7 +101,7 @@ index befcff7..8aaa437 100644
      pub fn confirm_screenshot(&mut self, write_to_disk: bool) {
          let ScreenshotUi::Open { path, .. } = &mut self.niri.screenshot_ui else {
              return;
-@@ -5741,6 +5760,45 @@ impl Niri {
+@@ -7129,6 +7148,45 @@ impl Niri {
              .context("error saving screenshot")
      }
  
@@ -148,10 +148,10 @@ index befcff7..8aaa437 100644
          &self,
          size: Size<i32, Physical>,
 diff --git a/src/utils/mod.rs b/src/utils/mod.rs
-index bbeac5b..b492d3f 100644
+index f9c3522..43e2751 100644
 --- a/src/utils/mod.rs
 +++ b/src/utils/mod.rs
-@@ -319,6 +319,55 @@ pub fn write_png_rgba8(
+@@ -327,6 +327,55 @@ pub fn write_png_rgba8(
      writer.write_image_data(pixels)
  }
  

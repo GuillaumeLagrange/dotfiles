@@ -11,10 +11,10 @@ index dcf296a..eb883b8 100644
 +    pub delay_ms: u16,
  }
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index 329b766..c65aa3c 100644
+index a89ee6e..408dae9 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -752,6 +752,7 @@ mod tests {
+@@ -1245,6 +1245,7 @@ mod tests {
                      top-right
                      bottom-left
                      bottom-right
@@ -22,7 +22,7 @@ index 329b766..c65aa3c 100644
                  }
              }
  
-@@ -1193,6 +1194,7 @@ mod tests {
+@@ -1710,6 +1711,7 @@ mod tests {
                                  top_right: true,
                                  bottom_left: true,
                                  bottom_right: true,
@@ -30,7 +30,7 @@ index 329b766..c65aa3c 100644
                              },
                          ),
                          layout: None,
-@@ -1660,6 +1662,7 @@ mod tests {
+@@ -2187,6 +2189,7 @@ mod tests {
                      top_right: false,
                      bottom_left: false,
                      bottom_right: false,
@@ -39,10 +39,10 @@ index 329b766..c65aa3c 100644
              },
              overview: Overview {
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index f1ad493..93c1ccb 100644
+index 168cbc0..b1f2ff9 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -2611,7 +2611,10 @@ impl State {
+@@ -3271,7 +3271,10 @@ impl State {
                      .with_grab(|_, grab| grab_allows_hot_corner(grab))
                      .unwrap_or(true)
              {
@@ -54,7 +54,7 @@ index f1ad493..93c1ccb 100644
              }
              self.niri.pointer_inside_hot_corner = true;
          }
-@@ -2704,7 +2707,10 @@ impl State {
+@@ -3365,7 +3368,10 @@ impl State {
                      .with_grab(|_, grab| grab_allows_hot_corner(grab))
                      .unwrap_or(true)
              {
@@ -67,34 +67,34 @@ index f1ad493..93c1ccb 100644
              self.niri.pointer_inside_hot_corner = true;
          }
 diff --git a/src/niri.rs b/src/niri.rs
-index ec40e01..e5e709a 100644
+index 7a446e9..c0b0746 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -14,6 +14,7 @@ use _server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as
- use anyhow::{bail, ensure, Context};
- use calloop::futures::Scheduler;
- use niri_config::debug::PreviewRender;
+@@ -17,6 +17,7 @@ use niri_config::debug::PreviewRender;
+ use niri_config::input::XkbFile;
+ use niri_config::output::MaxBpc;
+ use niri_config::window_rule::VrrRule;
 +use niri_config::gestures::HotCorners;
  use niri_config::{
-     Config, FloatOrInt, Key, Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode,
+     Bind, Config, FloatOrInt, Key, Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode,
      WorkspaceReference, Xkb,
-@@ -368,6 +369,7 @@ pub struct Niri {
-     /// resolution mice.
+@@ -435,6 +436,7 @@ pub struct Niri {
      pub notified_activity_this_iteration: bool,
      pub pointer_inside_hot_corner: bool,
+     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
 +    pub hot_corner_timer: Option<RegistrationToken>,
      pub tablet_cursor_location: Option<Point<f64, Logical>>,
      pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
      pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
-@@ -2579,6 +2581,7 @@ impl Niri {
-             pointer_inactivity_timer_got_reset: false,
+@@ -3046,6 +3048,7 @@ impl Niri {
              notified_activity_this_iteration: false,
              pointer_inside_hot_corner: false,
+             pointer_constraint_position_hint: None,
 +            hot_corner_timer: None,
              tablet_cursor_location: None,
              gesture_swipe_3f_cumulative: None,
              overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
-@@ -3054,14 +3057,45 @@ impl Niri {
+@@ -3538,14 +3541,45 @@ impl Niri {
          Some((output, pos_within_output))
      }
  

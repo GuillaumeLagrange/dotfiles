@@ -147,9 +147,8 @@ Rules:
   (autostart, launcher passwords) or Slack.
   Its own part: `easyeffects.nix` (Arctis Nova Pro Wireless: headphone EQ; mic RNNoise, gate and EQ).
   niri starts Steam and Discord, through the desktop
-  group's `niri.spawnAtStartup` (argument lists, appended to niri's `spawn-at-startup` lines). Steam waits a
-  second first, or it exits silently when niri spawns it (niri-wm/niri#2463). Steam and Battle.net (Proton's
-  `steam_app_default`, which every non-Steam shortcut gets) go to workspace 3, Discord to 5
+  group's `niri.spawnAtStartup` (argument lists, appended to niri's `spawn-at-startup` lines). Steam and
+  Battle.net (Proton's `steam_app_default`, which every non-Steam shortcut gets) go to workspace 3, Discord to 5
 - `gullywash`: home server: ZFS (`zfs.nix`: ARC limit, scrubs, mail notifications), Docker, firewall for
   HTTP/HTTPS and WireGuard, nightly config backup, the Nix binary cache `nix-cache.gullywash.glagrange.eu`
   (`nix-cache.nix`, behind the Traefik of `~/homelab_stack`) and the self-hosted GitHub runner that runs
@@ -288,7 +287,10 @@ upstream behaviour live.
 ### Programs (`pkgs/`)
 
 One directory each, with its `package.nix`; `pkgs/default.nix` is the overlay that makes each `pkgs.<name>`,
-and exposes them as `.#<name>`. It also patches niri, one patch per feature in `niri/` (hot-corner delay and
+and exposes them as `.#<name>`. It also builds niri from its main branch, the `niri-src` input pinned to a
+commit, for the spawn fix of niri-wm/niri#2463 (26.04 spawns through a short-lived helper whose exit kills
+bwrap `--die-with-parent` apps such as Steam): moving the pin means rebasing the patches and refreshing the
+override's `cargoHash`. It patches niri, one patch per feature in `niri/` (hot-corner delay and
 barrier, middle click closing a window in the overview, the `WindowPreview` IPC request behind the bar's
 workspace map, app icons and titles on the overview's tiles; a new feature gets its own file) and adds `pkgs.unstable`, whose
 quickshell (the bar's) is patched to take virtual sinks and sources, such as EasyEffects' source, for

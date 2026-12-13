@@ -30,6 +30,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-hardware.url = "github:NixOS/nixos-hardware/master";
+    # niri main, pinned: moving it means rebasing pkgs/niri/*.patch and refreshing the
+    # niri override's cargoHash in pkgs/default.nix. Main for the spawn fix (niri-wm/niri#2463).
+    niri-src = {
+      url = "github:niri-wm/niri/57fceb56f701c992954fa967fc828f9d378cc004";
+      flake = false;
+    };
   };
 
   # Every file that defines a module or an output is listed here, so a name leads to

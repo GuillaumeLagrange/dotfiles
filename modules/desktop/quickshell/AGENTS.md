@@ -79,8 +79,11 @@ typed keys land in whatever has focus.
 
 - niri only reaches its headless backend from its own tests;
   `tests/niri-headless.patch` adds `NIRI_HEADLESS=N`, which also adds N
-  outputs (`Session::start_with_outputs`). Without a renderer there is no
-  dmabuf, so `qs` runs with `QT_QUICK_BACKEND=software`.
+  outputs (`Session::start_with_outputs`), and sends frame callbacks on a 60 Hz
+  timer: the backend draws nothing, and niri no longer sends any but after a
+  render (without them the bar never reports the pointer over it). Without a renderer there is no
+  dmabuf, so `qs` runs with `QT_QUICK_BACKEND=software`. Hot corners are off in
+  the session's niri config: `point_at` parks the pointer in the top-left corner.
 - `quickshellTestEnv` (a read-only home-manager option) carries that niri, qs,
   wtype, wlrctl, dbus, coreutils, `niri-workspaces` (`pkgs/niri-workspaces/`)
   and the built shell with its generated Config.qml. The session's `PATH` is

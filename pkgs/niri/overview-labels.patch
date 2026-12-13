@@ -1,8 +1,8 @@
 diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
-index 53c0606..b4d2f4a 100644
+index 10ae8a3..e042f85 100644
 --- a/src/layout/monitor.rs
 +++ b/src/layout/monitor.rs
-@@ -1391,6 +1391,11 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1406,6 +1406,11 @@ impl<W: LayoutElement> Monitor<W> {
          }
      }
  
@@ -15,10 +15,10 @@ index 53c0606..b4d2f4a 100644
      pub(super) fn overview_progress_value(&self) -> Option<f64> {
          self.overview_progress.as_ref().map(|p| p.value())
 diff --git a/src/niri.rs b/src/niri.rs
-index 8aaa437..4c0986f 100644
+index 14bfece..5376962 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -170,6 +170,7 @@ use crate::ui::config_error_notification::ConfigErrorNotification;
+@@ -186,6 +186,7 @@ use crate::ui::config_error_notification::ConfigErrorNotification;
  use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
  use crate::ui::hotkey_overlay::HotkeyOverlay;
  use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
@@ -26,23 +26,23 @@ index 8aaa437..4c0986f 100644
  use crate::ui::screen_transition::{self, ScreenTransition};
  use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
  use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
-@@ -392,6 +393,7 @@ pub struct Niri {
-     pub exit_confirm_dialog: ExitConfirmDialog,
+@@ -463,6 +464,7 @@ pub struct Niri {
+     pub global_shortcuts_portal_binds: GlobalShortcutsPortalBinds,
  
      pub window_mru_ui: WindowMruUi,
 +    pub overview_labels: OverviewLabels,
      pub pending_mru_commit: Option<PendingMruCommit>,
  
      pub pick_window: Option<async_channel::Sender<Option<MappedId>>>,
-@@ -2623,6 +2625,7 @@ impl Niri {
-             exit_confirm_dialog,
+@@ -3094,6 +3096,7 @@ impl Niri {
+             global_shortcuts_portal_binds: global_shortcuts,
  
              window_mru_ui,
 +            overview_labels: OverviewLabels::default(),
              pending_mru_commit: None,
  
              pick_window: None,
-@@ -4525,6 +4528,10 @@ impl Niri {
+@@ -5203,6 +5206,10 @@ impl Niri {
                  push_popups_from_layer!(Layer::Background, ns, xray_pos, process!(geo));
              }
  
