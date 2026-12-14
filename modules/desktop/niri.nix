@@ -292,18 +292,13 @@ in
 
           Mod+WheelScrollDown      { focus-column-right; }
           Mod+WheelScrollUp        { focus-column-left; }
-          Mod+Ctrl+WheelScrollDown { move-column-right; }
-          Mod+Ctrl+WheelScrollUp   { move-column-left; }
+          Mod+Shift+WheelScrollDown { move-column-right; }
+          Mod+Shift+WheelScrollUp   { move-column-left; }
 
           Mod+WheelScrollRight      { focus-column-right; }
           Mod+WheelScrollLeft       { focus-column-left; }
-          Mod+Ctrl+WheelScrollRight { move-column-right; }
-          Mod+Ctrl+WheelScrollLeft  { move-column-left; }
-
-          Mod+Shift+WheelScrollDown      cooldown-ms=150 { focus-workspace-down; }
-          Mod+Shift+WheelScrollUp        cooldown-ms=150 { focus-workspace-up; }
-          Mod+Ctrl+Shift+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
-          Mod+Ctrl+Shift+WheelScrollUp   cooldown-ms=150 { move-column-to-workspace-up; }
+          Mod+Shift+WheelScrollRight { move-column-right; }
+          Mod+Shift+WheelScrollLeft  { move-column-left; }
 
           ${lib.concatMapStrings (n: ''
             Mod+${n} { spawn "${workspaces}/bin/niri-workspaces" "focus" "${n}"; }

@@ -32,6 +32,7 @@ in
       btop
       pkgs.unstable.cargo-nextest
       compiledb
+      dig
       fd
       fnm
       fswatch
