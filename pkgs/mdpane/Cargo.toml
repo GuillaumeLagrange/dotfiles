@@ -1,0 +1,12 @@
+[package]
+name = "mdpane"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gtk4 = "0.10"
+webkit6 = "0.5"
+
+[profile.release]
+lto = true
+strip = true

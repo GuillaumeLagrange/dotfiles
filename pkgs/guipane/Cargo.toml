@@ -1,0 +1,19 @@
+[package]
+name = "guipane"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+base64 = "0.23"
+kdl = { version = "6", features = ["v1", "v1-fallback"] }
+rustix = { version = "1", features = ["termios", "fs", "mm", "event", "process", "stdio", "time"] }
+serde_json = "1"
+signal-hook = "0.4"
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+xkbcommon = { version = "0.9", default-features = false }
+
+[profile.release]
+lto = true
+strip = true

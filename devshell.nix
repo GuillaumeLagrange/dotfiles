@@ -41,6 +41,11 @@
           sway-unwrapped
           wl-clipboard
           dbus
+          # guipane links libxkbcommon, mdpane GTK 4 and WebKitGTK.
+          pkg-config
+          libxkbcommon
+          gtk4
+          webkitgtk_6_0
         ];
         RUST_SRC_PATH = pkgs.unstable.rustPlatform.rustLibSrc;
       };

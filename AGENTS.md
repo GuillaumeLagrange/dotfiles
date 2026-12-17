@@ -87,7 +87,7 @@ actually launches it:
 - **flake.nix**: inputs, and the list of every file that defines something (see below)
 - **README.md**: the machines, how to rebuild, how the repo is laid out, for humans
 - **Justfile**: `just check` runs every linter and test suite in the repo (`just lint`, `just test`); `just format` rewrites every file with its language's formatter. The crates are every directory with a tracked `Cargo.lock`. `just test` is the local loop, incremental in each crate's `target/`. `just ci` is what CI's test step runs, and runs the same anywhere: `nix flake check`, where each package of `pkgs/` runs its tests in its build, with the programs they drive as `nativeCheckInputs` (a test without its program fails, never skips), and the `quickshell` check (defined by the desktop group, on granary's bar) the bar's; a check is only rebuilt, so its tests only rerun, when what it is built from changed. Plus `ai/omp`'s npm tests, the one suite that is no nix build yet, in the devshell
-- **devshell.nix**: `devShells.default`, the one shell for working here and for CI, entered by `.envrc` (`use flake`) and by the workflow, force-added like the hooks' config. It holds the tools the Justfile and the hooks call (formatters, prek, nextest, nix-update), Rust (cargo, rustc, clippy, rustfmt and rust-analyzer of nixpkgs-unstable, the same `unstable.rustPlatform` the crates of `pkgs/` build with, `rust` in `pkgs/default.nix`, so tests, clippy and packages share one rustc that moves with the unstable input), and every program the tests drive: the locked zellij, `script`, jq, git, direnv, node, sway, wl-clipboard and dbus, the same the packages' builds get as `nativeCheckInputs`. A program a test needs goes in both
+- **devshell.nix**: `devShells.default`, the one shell for working here and for CI, entered by `.envrc` (`use flake`) and by the workflow, force-added like the hooks' config. It holds the tools the Justfile and the hooks call (formatters, prek, nextest, nix-update), Rust (cargo, rustc, clippy, rustfmt and rust-analyzer of nixpkgs-unstable, the same `unstable.rustPlatform` the crates of `pkgs/` build with, `rust` in `pkgs/default.nix`, so tests, clippy and packages share one rustc that moves with the unstable input), and every program the tests drive: the locked zellij, `script`, jq, git, direnv, node, sway, wl-clipboard and dbus, the same the packages' builds get as `nativeCheckInputs`. A program a test needs goes in both. Also pkg-config and libxkbcommon, which guipane links
 - **.pre-commit-config.yaml**: pre-commit hooks run by prek (`just hooks` installs them): each language's formatter on the staged files, then `cargo fmt` and clippy for each crate the commit touches. A hook that rewrites a file fails the commit; stage the result. Force-added: the global gitignore excludes the file name
 
 ### How the Nix code is organised
@@ -296,7 +296,8 @@ commit, for the spawn fix of niri-wm/niri#2463 (26.04 spawns through a short-liv
 bwrap `--die-with-parent` apps such as Steam): moving the pin means rebasing the patches and refreshing the
 override's `cargoHash`. It patches niri, one patch per feature in `niri/` (hot-corner delay and
 barrier, middle click closing a window in the overview, the `WindowPreview` IPC request behind the bar's
-workspace map, app icons and titles on the overview's tiles; a new feature gets its own file) and adds `pkgs.unstable`, whose
+workspace map, app icons and titles on the overview's tiles, the `EmbedWindow` IPC request behind guipane's
+embedded panes; a new feature gets its own file) and adds `pkgs.unstable`, whose
 quickshell (the bar's) is patched to take virtual sinks and sources, such as EasyEffects' source, for
 devices (`quickshell/virtual-devices.patch`).
 
@@ -355,6 +356,55 @@ devices (`quickshell/virtual-devices.patch`).
   `WT_BIN`, the package; locally built from `pkgs/wt/`).
 - `launcher/`: the launcher's daemon (see the desktop group above and its AGENTS.md)
 - `tabctl/`: TabCtl's CLI and native messaging host (slastra/tabctl), which the launcher's browser mode reads
+- `guipane/`: `guipane [--cage] [--no-keyboard] [--scale S] [--fps N] COMMAND...` runs a GUI app as a zellij pane, two ways.
+  **Embedded** (the default when niri answers the `EmbedWindow` request): the app is a normal niri client
+  that niri draws inside the terminal window over the pane (`niri/embed-window.patch`, `src/embed.rs` in
+  niri): it leaves the layout, is clipped to the pane's rectangle, moves and animates with the terminal
+  window, gets pointer input over the rectangle and the keyboard while the terminal is focused and it
+  has the focus within it (see the keyboard below), and is parked
+  (alive, not drawn) when the terminal window closes, until guipane embeds it in the next window showing
+  the session. No copies: niri composites the app's own buffers, at the screen's refresh rate. guipane
+  spawns the app, holds the pane (alternate screen, focus reports) and every 200 ms sends niri, by the
+  app's pid, the pane's rectangle in logical pixels (zellij's `list-panes`/`list-tabs` cells, the pane's
+  cell size over the output scale, kitty's cell grid centered in the window), whether it shows (its tab
+  active, not suppressed, collapsed or behind a fullscreen or floating pane) and whether zellij focuses it.
+  The terminal window is the one niri titles after the session (`SESSION` or `SESSION | …`, zellij's
+  title), the focused one if several. The keyboard works as over a terminal program: the app gets it when
+  zellij focuses its pane (moving there, its tab shown again) or on a click inside it (zellij then focuses
+  the pane), never on a resize or a move; the keys zellij binds in locked mode, read from its config
+  (`src/zellij_keys.rs`: `locked`, `shared`, `shared_among`/`shared_except` naming locked, zellij's
+  defaults unless `clear-defaults`), still go to zellij: niri sends them to the terminal and gives it
+  the keyboard back (`parent_keys`). Keys zellij writes the pane meanwhile (it was locked and focused
+  the pane, the app not yet having the keyboard) are typed into the app through a virtual keyboard once
+  it has it, so none is lost after Alt+= or Alt+f. `--no-keyboard` (a preview): never the keyboard,
+  clicks only send it pointer input. **Cage** (`--cage`, or another compositor): the app gets its own headless cage (`WLR_BACKENDS=headless`, XWayland included),
+  whose output guipane sizes to the pane in pixels (wlr-output-management, the pane's `ws_xpixel`) at the
+  scale of `--scale`, `$GUIPANE_SCALE` or niri's focused output. It captures the output (wlr-screencopy
+  `copy_with_damage`, at most `--fps`, 30 by default) and draws it with the kitty graphics protocol as tiles
+  of 24x6 cells, sending only the damaged ones as files in /dev/shm (`t=t`, named with zellij's
+  `tty-graphics-protocol` marker so zellij reads and deletes them). The pane's input goes back through
+  wlr-virtual-pointer and virtual-keyboard: SGR mouse (cell precision: zellij forwards no pixel mouse),
+  kitty-protocol keys on a US keymap that gets a keycode for any character it lacks (é, emoji), and
+  bracketed paste typed out. The app exits, the pane closes; closing the pane kills cage. Not bridged: the
+  clipboard (cage has no data-control), the pointer's shape. A browser needs its own instance (Firefox
+  `--new-instance --profile DIR`), or it opens the window in the running one. `GUIPANE_DEBUG=1` logs input, each
+  frame's size and damage, and frame rates to `$XDG_RUNTIME_DIR/guipane-PID/log`. A frame not of the pane's size
+  (captured before a resize reached the output) is skipped, and the first one of the right size repaints every tile.
+  Unit tests cover input decoding, keymaps, tiles and the pane's placement; niri's own tests
+  (`src/tests/embed.rs` in the patch) the embedding. Both paths were checked by hand in kitty + zellij
+  under a headless sway, the embedded one through a nested niri (`niri -c` with an `output "winit"` at
+  scale 1.6), driven by wtype and a virtual pointer inside it
+- `mdpane/`: `mdpane URL`, a bare WebKitGTK 6 view (no browser around it; the page's console to stdout,
+  `MDPANE_INSPECTOR=1` for the inspector), and in `share/mdpane` the page that renders the markdown nvim
+  streams to it (`web/`: markdown-it and mermaid 11 pinned from npm in `package.nix`). The nvim side is
+  `nvim/lua/mdpane` (see the Neovim section). The page renders Linear's syntax too (`+++ Title`/`>>> Title`
+  collapsibles, `<issue …/>` and `<user …/>` mentions), replaces only the top-level blocks an edit changed
+  (diagrams keep their SVG, cached by source; one that does not parse keeps its last drawing, dimmed),
+  marks the block under nvim's cursor and keeps it at the cursor's height in the editor window; a click
+  moves nvim's cursor to the line at that height, a click on a diagram opens it at its own size over
+  the pane. Diagrams that do not parse come back to nvim as diagnostics on their line. Styled from
+  `~/.config/mdpane/theme.css` when present, else gruvbox-material defaults (`web/mdpane.css`). Checked
+  by hand in a headless sway (`mdpane` on a headless nvim's page, grim) and end to end in the nested niri
 - `niri-state/`: the niri IPC tap the bar reads its layout model from (see its AGENTS.md)
 - `niri-workspaces/`, `niri-displays/`: see the desktop group above
 - `zellij-attach/`, `mux-name/`: attach to a zellij session by name, and name a tab after a directory; shared
@@ -400,6 +450,29 @@ Standalone Neovim configuration with:
   It adds diffy's `debug_state()` to `:Fixit` snapshots while a diffy session is open, and `:Diffy feedback`
   sends through `:Fixit`. A review submitted to GitHub (`User DiffyReviewSubmitted`) starts the
   `reviews-refresh` user service, so the bar's PR pill and the picker drop it without waiting for the timer.
+- Markdown (`nvim/plugin/markdown.lua`): render-markdown set so that moving the cursor never changes the
+  screen: rendered in every mode, the cursor line's markup shown only in insert mode (`concealcursor`
+  `nvc`, anti-conceal off outside insert), no virtual lines (`code.border = 'thin'`, no heading borders),
+  table cells overlaid rather than padded (`pipe_table.cell = 'overlay'`: padding is a replace mark,
+  which render-markdown always hides on the cursor row). Measured in a pty (pyte) on three specs: 0
+  screen changes over every `j`, against 82–91 of 110–150 with the plugin's defaults.
+  `<leader>up` toggles the rendered pane (`nvim/lua/mdpane`): nvim serves the page and its assets on a
+  free localhost port (vim.uv) and streams the current markdown buffer (on change, debounced 25 ms) and
+  its cursor (line, and its height in the window) over server-sent events; it opens `guipane --no-keyboard
+  mdpane URL` in a zellij pane to the right and keeps the focus on nvim. Other plugins add, through buffer
+  variables: `mdpane_heading` (a title above the text), `mdpane_comments` (threads shown as cards beside
+  the text they quote, or dots when the pane is narrow), `mdpane_sections` (sections the outline shows as
+  missing), and `require('mdpane').headers[host]` (a header nvim adds when fetching that host's images).
+- Specs (`nvim/lua/spec`): a spec is the description of a Linear issue. `:Spec COD-123` writes it to
+  `~/.local/state/nvim/specs/COD-123.md` (with `.base`, the version pulled), opens it with the pane, its
+  unresolved review threads as diagnostics on the text they quote and cards in the pane, the issue's
+  title above, Linear's uploads fetched with the API key (`linear auth token`), and the outline flagging
+  the required sections of write-spec's `references/spec.md` that are missing. `:SpecPush` pushes with
+  `linear issue update --description-file`, unless Linear changed since the pull: then it merges
+  (`git merge-file`, conflict markers if both sides changed the same lines) and asks for another push;
+  after a push the buffer takes Linear's version, which rewrites the markdown it stores (`*` bullets).
+  `:SpecPull` merges Linear's changes and comments in, `:SpecWeb` opens the issue in Linear itself in a
+  pane (`guipane mdpane URL`, logged in once).
 - `:Fixit [text]` (`nvim/lua/fixit/`): hands what should change to an omp, with a snapshot of the nvim taken
   when it ran (keys typed, cmdline history, messages, windows, config and cwd repo state, `add_context`
   providers under `extra`) written to `~/.local/state/nvim/fixit/`. Without text, a float takes it. The omp
