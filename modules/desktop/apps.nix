@@ -63,7 +63,8 @@ in
     };
   };
 
-  xdg.desktopEntries.obsidian = {
+  # Same id as the package's entry, so this one shadows it.
+  xdg.desktopEntries."md.obsidian.Obsidian" = {
     name = "Obsidian";
     comment = "Knowledge base";
     icon = "obsidian";
