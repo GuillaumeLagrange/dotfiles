@@ -21,6 +21,28 @@ local function keep_charts_drawn()
   end
 end
 
+-- A chart wider than a wrapped window is drawn as virtual lines under its first line, its source
+-- concealed to blank lines; those lines are hidden too, so the diagram replaces the block.
+local function hide_chart_source()
+  local Placement = require('snacks.image.placement')
+  local render = Placement._render
+  function Placement:_render(extmarks)
+    local range = self.opts.range
+    local is_chart_below = self.opts.type == 'chart'
+      and self.opts.conceal
+      and not self.hidden
+      and range
+      and range[3] > range[1]
+      and #extmarks == 1
+      and extmarks[1].virt_lines
+      and extmarks[1].row == range[1] - 1
+    if is_chart_below then
+      extmarks[#extmarks + 1] = { row = range[1], end_row = range[3] - 1, col = 0, conceal_lines = '' }
+    end
+    return render(self, extmarks)
+  end
+end
+
 -- With `vim.b.md_diagram_source` set, snacks finds no chart in the buffer, so it drops their images
 -- and the source they concealed shows.
 local function filter_charts()
@@ -81,6 +103,7 @@ function M.setup()
   -- plugin/snacks.lua loads after this module's caller.
   vim.schedule(function()
     keep_charts_drawn()
+    hide_chart_source()
     filter_charts()
   end)
   vim.keymap.set('n', '<leader>ug', M.toggle_source, { desc = 'Toggle diagram source' })
