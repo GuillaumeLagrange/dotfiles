@@ -33,6 +33,13 @@
                 };
               });
           })
+          # kitty graphics unicode placeholders (U=1), for snacks.nvim's inline images: see
+          # zellij/unicode-placeholders.patch. `zellij` is a symlinkJoin of `zellij-unwrapped`.
+          (_: up: {
+            zellij-unwrapped = up.zellij-unwrapped.overrideAttrs (old: {
+              patches = (old.patches or [ ]) ++ [ ./zellij/unicode-placeholders.patch ];
+            });
+          })
         ];
       };
 
@@ -66,6 +73,7 @@
       niri-state = final.callPackage ./niri-state/package.nix rust;
       niri-workspaces = final.callPackage ./niri-workspaces/package.nix { };
       omp-panel = final.callPackage ./omp-panel/package.nix (rust // { zellij = final.unstable.zellij; });
+      projections = final.callPackage ./projections/package.nix { };
       reviews = final.callPackage ./reviews/package.nix (rust // { zellij = final.unstable.zellij; });
       # The native messaging host of the TabCtl extension, through which the launcher lists tabs.
       tabctl = final.callPackage ./tabctl/package.nix { };
@@ -98,6 +106,7 @@
           niri-state
           niri-workspaces
           omp-panel
+          projections
           reviews
           tabctl
           wt

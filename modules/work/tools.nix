@@ -53,6 +53,7 @@ in
       wt
     ]
     ++ lib.optionals stdenv.hostPlatform.isLinux [
+      projections
       (writeShellScriptBin "valgrind" ''
         RUSTUP_FORCE_ARG0=cargo exec "${vgbasedir}/vg-in-place" "$@"
       '')

@@ -66,6 +66,8 @@ in
       tree-sitter
       harper
       imagemagick
+      # snacks.nvim renders mermaid blocks of markdown buffers with mmdc.
+      mermaid-cli
       lua-language-server
       yaml-language-server
       luajitPackages.luarocks

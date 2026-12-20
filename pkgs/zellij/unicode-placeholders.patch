@@ -1,0 +1,1367 @@
+diff --git a/zellij-server/src/output/mod.rs b/zellij-server/src/output/mod.rs
+index a46ce3e..c7b6853 100644
+--- a/zellij-server/src/output/mod.rs
++++ b/zellij-server/src/output/mod.rs
+@@ -463,7 +463,17 @@ fn flatten_kitty_frame(kitty_input: KittyFrameInput, out: &mut Vec<GraphicsRecor
+                 {
+                     continue;
+                 },
+-                Some((host_placement_id, _, _)) => host_placement_id,
++                // kitty scopes placement ids to their image: re-placing under another image
++                // would leave the old one drawn
++                Some((host_placement_id, _, existing_host_image_id)) => {
++                    if existing_host_image_id != host_image_id {
++                        out.push(GraphicsRecord::DeletePlacement {
++                            image_id: existing_host_image_id as u64,
++                            placement_id: host_placement_id as u64,
++                        });
++                    }
++                    host_placement_id
++                },
+                 None => {
+                     let host_placement_id = host_state.next_host_placement_id;
+                     host_state.next_host_placement_id += 1;
+@@ -1469,7 +1479,19 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
+                 {
+                     continue;
+                 },
+-                Some((host_placement_id, _, _)) => host_placement_id,
++                // kitty scopes placement ids to their image: re-placing under another image
++                // would leave the old one drawn
++                Some((host_placement_id, _, existing_host_image_id)) => {
++                    if existing_host_image_id != host_image_id {
++                        write!(
++                            out,
++                            "\u{1b}_Ga=d,q=2,d=i,i={},p={}\u{1b}\\",
++                            existing_host_image_id, host_placement_id
++                        )
++                        .context(err_context)?;
++                    }
++                    host_placement_id
++                },
+                 None => {
+                     let host_placement_id = host_state.next_host_placement_id;
+                     host_state.next_host_placement_id += 1;
+@@ -3664,7 +3686,19 @@ impl OutputBuffer {
+         row: &Row,
+         viewport_width: usize,
+     ) -> Vec<TerminalCharacter> {
+-        let mut terminal_characters: Vec<TerminalCharacter> = row.columns.iter().cloned().collect();
++        // kitty image placeholder cells reach the host as blanks: the image is drawn over
++        // them, and forwarded as-is the host would resolve them against its own image ids
++        let mut terminal_characters: Vec<TerminalCharacter> = row
++            .columns
++            .iter()
++            .map(|character| {
++                if character.character == crate::panes::kitty_graphics::PLACEHOLDER_CHAR {
++                    TerminalCharacter::new_styled(' ', character.styles.clone())
++                } else {
++                    character.clone()
++                }
++            })
++            .collect();
+         // pad row
+         let row_width = row.width();
+         if row_width < viewport_width {
+diff --git a/zellij-server/src/output/unit/output_tests.rs b/zellij-server/src/output/unit/output_tests.rs
+index 2b5aaf5..2c35cdd 100644
+--- a/zellij-server/src/output/unit/output_tests.rs
++++ b/zellij-server/src/output/unit/output_tests.rs
+@@ -1974,6 +1974,38 @@ fn kitty_diff_move_remove_free_retransmit() {
+     assert!(frame_5.contains("\u{1b}_Ga=t,q=2,f=32,o=z,t=d,i=2000000001,"));
+ }
+ 
++#[test]
++fn kitty_placement_moved_to_another_host_image_deletes_the_old_one() {
++    let parts = create_test_kitty_parts();
++    let internal = store_test_kitty_image(&parts.0, 30, 40);
++    let frame_1 = run_kitty_frame(&parts, vec![kitty_chunk(internal, 1, 2, 2)], None);
++    assert!(frame_1.contains("\u{1b}_Ga=p,q=2,i=2000000000,p=1,"));
++    // a resized unicode-placeholder box draws the same placement from a new scaled copy
++    let key = ScaledImageKey {
++        source: PixelRect {
++            x: 0,
++            y: 0,
++            width: 30,
++            height: 40,
++        },
++        size: (15, 20),
++    };
++    parts
++        .0
++        .borrow_mut()
++        .add_scaled_variant(internal, key, vec![255u8; 15 * 20 * 4]);
++    let mut chunk = kitty_chunk(internal, 1, 2, 2);
++    chunk.scaled_image = Some(key);
++    let frame_2 = run_kitty_frame(&parts, vec![chunk], None);
++    let delete = frame_2
++        .find("\u{1b}_Ga=d,q=2,d=i,i=2000000000,p=1\u{1b}\\")
++        .expect("old placement deleted");
++    let place = frame_2
++        .find("\u{1b}_Ga=p,q=2,i=2000000001,p=1,")
++        .expect("placed on the new image");
++    assert!(delete < place);
++}
++
+ #[test]
+ fn kitty_placements_of_pane_dropped_from_visible_set_are_deleted() {
+     let parts = create_test_kitty_parts();
+diff --git a/zellij-server/src/panes/grid.rs b/zellij-server/src/panes/grid.rs
+index 3faac46..386dc53 100644
+--- a/zellij-server/src/panes/grid.rs
++++ b/zellij-server/src/panes/grid.rs
+@@ -1063,6 +1063,17 @@ pub struct Grid {
+     unseen_output_mark: Option<(usize, usize)>,
+ }
+ 
++/// One horizontal run of adjacent, same-(image, placement, row) placeholder
++/// cells found in the viewport - see `Grid::scan_placeholder_runs`.
++struct PlaceholderRun {
++    start_x: usize,
++    length: usize,
++    image_id: u32,
++    placement_id: u32,
++    image_row: u32,
++    start_column: u32,
++}
++
+ impl Grid {
+     pub fn set_pane_default_colors(&mut self, fg: Option<String>, bg: Option<String>) {
+         // Parse inputs; anything that isn't literal RGB (palette
+@@ -2154,6 +2165,7 @@ impl Grid {
+         let shiftable = crate::output::row_shifts_enabled()
+             && !self.sixel_grid.has_images()
+             && self.kitty_grid.placement_count() == 0
++            && !self.kitty_grid.has_virtual_placements()
+             && self.search_results.selections.is_empty()
+             && self.selection.is_empty()
+             && self.viewport.len() == self.height
+@@ -2242,13 +2254,14 @@ impl Grid {
+         if self.kitty_settle_placements_below_the_viewport() {
+             self.kitty_reanchor_all_from_pixels();
+         }
+-        let kitty_image_chunks = self.kitty_grid.viewport_kitty_chunks(
++        let mut kitty_image_chunks = self.kitty_grid.viewport_kitty_chunks(
+             self.height,
+             self.lines_above.len(),
+             self.width,
+             x_offset,
+             y_offset,
+         );
++        kitty_image_chunks.extend(self.placeholder_kitty_chunks(x_offset, y_offset));
+         self.output_buffer.clear();
+ 
+         (
+@@ -2257,6 +2270,242 @@ impl Grid {
+             kitty_image_chunks,
+         )
+     }
++    /// Scan the visible viewport for kitty Unicode-placeholder cells and emit
++    /// one image chunk per horizontal run. Whatever cells are on screen right
++    /// now define what is drawn, so scrolling, erasing and overwriting
++    /// placeholder cells need no extra lifecycle tracking.
++    fn placeholder_kitty_chunks(&self, x_offset: usize, y_offset: usize) -> Vec<KittyImageChunk> {
++        if !self.kitty_grid.has_virtual_placements() {
++            return vec![];
++        }
++        let cell = match *self.character_cell_size.borrow() {
++            Some(cell) if cell.width > 0 && cell.height > 0 => cell,
++            _ => return vec![],
++        };
++        self.scan_placeholder_runs()
++            .into_iter()
++            .filter_map(|(y, run)| {
++                self.resolve_placeholder_run_chunk(cell, x_offset, y_offset, y, run)
++            })
++            .collect()
++    }
++    /// Walk the visible viewport decoding placeholder cells into (image,
++    /// placement, image row/column), merging horizontally-adjacent cells that
++    /// show consecutive columns of the same image row into one run.
++    fn scan_placeholder_runs(&self) -> Vec<(usize, PlaceholderRun)> {
++        use crate::panes::kitty_graphics::{
++            decode_placeholder, PlaceholderCell, NO_PLACEMENT_ID, PLACEHOLDER_CHAR,
++        };
++        fn color_bits(color: Option<AnsiCode>) -> Option<u32> {
++            match color {
++                Some(AnsiCode::RgbCode((r, g, b))) => {
++                    Some(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
++                },
++                Some(AnsiCode::ColorIndex(index)) => Some(index as u32),
++                _ => None,
++            }
++        }
++        let mut runs: Vec<(usize, PlaceholderRun)> = vec![]; // (viewport_y, run)
++        for (y, row) in self.viewport.iter().enumerate().take(self.height) {
++            let mut current: Option<PlaceholderRun> = None;
++            // the placeholder cell directly to the left, with the colors the
++            // protocol compares before inheriting omitted diacritics from it
++            let mut left: Option<(Option<AnsiCode>, Option<AnsiCode>, PlaceholderCell)> = None;
++            let mut x = 0;
++            for character in row.columns.iter() {
++                // In the alternate screen a resize only records the new width
++                // (`resize_and_reflow`), so after a pane shrinks its rows still
++                // hold the cells that were past the new edge. Text is cropped
++                // to the viewport when rendered; placeholder cells must be as
++                // well, or their images are painted at the old columns, over
++                // whatever pane now sits there, on every frame.
++                if x + character.width() > self.width {
++                    break;
++                }
++                let foreground = character.styles.foreground;
++                let underline = character.styles.underline_color;
++                let decoded = match color_bits(foreground) {
++                    Some(id_low) if character.character == PLACEHOLDER_CHAR => {
++                        let inherited = left
++                            .filter(|(left_fg, left_underline, _)| {
++                                *left_fg == foreground && *left_underline == underline
++                            })
++                            .map(|(_, _, placeholder)| placeholder);
++                        let placeholder = decode_placeholder(character, inherited);
++                        left = Some((foreground, underline, placeholder));
++                        let image_id = (placeholder.image_id_msb << 24) | id_low;
++                        let placement_id = color_bits(underline).unwrap_or(NO_PLACEMENT_ID);
++                        Some((image_id, placement_id, placeholder))
++                    },
++                    _ => {
++                        left = None;
++                        None
++                    },
++                };
++                match decoded {
++                    Some((image_id, placement_id, placeholder)) => match current.as_mut() {
++                        Some(run)
++                            if run.image_id == image_id
++                                && run.placement_id == placement_id
++                                && run.image_row == placeholder.image_row
++                                && run.start_column + run.length as u32
++                                    == placeholder.image_column =>
++                        {
++                            run.length += 1;
++                        },
++                        _ => {
++                            if let Some(run) = current.take() {
++                                runs.push((y, run));
++                            }
++                            current = Some(PlaceholderRun {
++                                start_x: x,
++                                length: 1,
++                                image_id,
++                                placement_id,
++                                image_row: placeholder.image_row,
++                                start_column: placeholder.image_column,
++                            });
++                        },
++                    },
++                    None => {
++                        if let Some(run) = current.take() {
++                            runs.push((y, run));
++                        }
++                    },
++                }
++                x += character.width();
++            }
++            if let Some(run) = current.take() {
++                runs.push((y, run));
++            }
++        }
++        runs
++    }
++    /// Resolve one placeholder run's placement and geometry and emit the chunk
++    /// that paints it. The protocol fits the image into the placement's box
++    /// keeping its aspect ratio, centered; the run shows the part of the
++    /// fitted image under its cells. Returns `None` for runs whose
++    /// placement/image has disappeared or that only cover letterbox padding.
++    fn resolve_placeholder_run_chunk(
++        &self,
++        cell: SizeInPixels,
++        x_offset: usize,
++        y_offset: usize,
++        y: usize,
++        run: PlaceholderRun,
++    ) -> Option<KittyImageChunk> {
++        use crate::panes::kitty_graphics::{grid_state::scale_rgba, store::ScaledImageKey};
++        let placement = self
++            .kitty_grid
++            .virtual_placement(run.image_id, run.placement_id)?;
++        let internal_id = placement.internal_id;
++        let store = &self.kitty_grid.kitty_image_store;
++        let (image_width, image_height) = {
++            let store = store.borrow();
++            let image = store.get(internal_id)?;
++            (image.width as usize, image.height as usize)
++        };
++        if image_width == 0 || image_height == 0 {
++            return None;
++        }
++        // a missing c= or r= is derived from the image's aspect ratio, both
++        // missing means the image's own size, as in KittyGrid::place
++        let (columns, rows) = match (placement.columns as usize, placement.rows as usize) {
++            (0, 0) => (
++                image_width.div_ceil(cell.width),
++                image_height.div_ceil(cell.height),
++            ),
++            (columns, 0) => {
++                let height_px =
++                    (columns * cell.width) as f64 * image_height as f64 / image_width as f64;
++                (
++                    columns,
++                    std::cmp::max((height_px / cell.height as f64).ceil() as usize, 1),
++                )
++            },
++            (0, rows) => {
++                let width_px =
++                    (rows * cell.height) as f64 * image_width as f64 / image_height as f64;
++                (
++                    std::cmp::max((width_px / cell.width as f64).ceil() as usize, 1),
++                    rows,
++                )
++            },
++            (columns, rows) => (columns, rows),
++        };
++        let box_width = columns.checked_mul(cell.width)?;
++        let box_height = rows.checked_mul(cell.height)?;
++        let scale = f64::min(
++            box_width as f64 / image_width as f64,
++            box_height as f64 / image_height as f64,
++        );
++        let fit_width = ((image_width as f64 * scale).round() as usize).clamp(1, box_width);
++        let fit_height = ((image_height as f64 * scale).round() as usize).clamp(1, box_height);
++        let image_x = (box_width - fit_width) / 2;
++        let image_y = (box_height - fit_height) / 2;
++        // the run's pixels inside the box, clipped to the fitted image
++        let run_left = (run.start_column as usize) * cell.width;
++        let run_top = (run.image_row as usize) * cell.height;
++        let left = run_left.max(image_x);
++        let right =
++            ((run.start_column as usize + run.length) * cell.width).min(image_x + fit_width);
++        let top = run_top.max(image_y);
++        let bottom = (run_top + cell.height).min(image_y + fit_height);
++        if left >= right || top >= bottom {
++            return None;
++        }
++        let scaled_image = if (fit_width, fit_height) == (image_width, image_height) {
++            None
++        } else {
++            let key = ScaledImageKey {
++                source: PixelRect {
++                    x: 0,
++                    y: 0,
++                    width: image_width,
++                    height: image_height,
++                },
++                size: (fit_width, fit_height),
++            };
++            if store.borrow().scaled_variant(internal_id, key).is_none() {
++                let bytes = fit_width.checked_mul(fit_height)?.checked_mul(4)?;
++                if !store
++                    .borrow_mut()
++                    .reserve_scaled_variant(internal_id, key, bytes)
++                {
++                    return None;
++                }
++                let scaled = {
++                    let store = store.borrow();
++                    let image = store.get(internal_id)?;
++                    scale_rgba(
++                        &image.rgba,
++                        image_width,
++                        image_height,
++                        fit_width,
++                        fit_height,
++                    )
++                };
++                store
++                    .borrow_mut()
++                    .add_scaled_variant(internal_id, key, scaled);
++            }
++            Some(key)
++        };
++        Some(KittyImageChunk {
++            cell_x: x_offset + run.start_x + (left - run_left) / cell.width,
++            cell_y: y_offset + y,
++            internal_image_id: internal_id,
++            source_px_x: left - image_x,
++            source_px_y: top - image_y,
++            source_px_width: right - left,
++            source_px_height: bottom - top,
++            cell_offset_x: ((left - run_left) % cell.width) as u32,
++            cell_offset_y: (top - run_top) as u32,
++            z_index: 0,
++            scaled_image,
++            placement_uid: placement.placement_uid,
++        })
++    }
+     pub fn serialize(&self, scrollback_lines_to_serialize: Option<usize>) -> Option<String> {
+         match scrollback_lines_to_serialize {
+             Some(scrollback_lines_to_serialize) => {
+@@ -3784,7 +4033,14 @@ impl Grid {
+             for terminal_character in &row.columns {
+                 let character_end = terminal_col + terminal_character.width();
+                 if terminal_col < end_column && character_end > start_column {
+-                    terminal_character.push_text_to(&mut line_selection);
++                    // kitty image placeholder cells carry image ids, not text
++                    if terminal_character.character
++                        == crate::panes::kitty_graphics::PLACEHOLDER_CHAR
++                    {
++                        line_selection.push(' ');
++                    } else {
++                        terminal_character.push_text_to(&mut line_selection);
++                    }
+                 }
+ 
+                 terminal_col = character_end;
+@@ -4412,7 +4668,50 @@ impl Grid {
+         let (result, was_query) = match parsed {
+             Ok(command) => {
+                 let was_query = command.action == KittyAction::Query;
+-                (self.execute_kitty_command(command), was_query)
++                // U=1 marks a virtual placement: the image has no
++                // position of its own -- the placeholder cells the app
++                // prints are the placement, and the render pass paints
++                // matching image fragments wherever those cells are.
++                // Both protocol forms are supported: transmit-and-place
++                // in one command (a=T/a=t with U=1 and a payload), and
++                // placing an already-transmitted image (a=p with U=1).
++                if command.unicode_placeholder
++                    && !self.kitty_host_support.host_supports_graphics()
++                {
++                    let error = KittyError {
++                        code: KittyErrorCode::Enotsupported,
++                        message: "kitty graphics not supported by host terminal".to_owned(),
++                        image_id: command.image_id,
++                        image_number: command.image_number,
++                        placement_id: command.placement_id,
++                        quiet: command.quiet,
++                    };
++                    (Err(error), was_query)
++                } else if command.unicode_placeholder {
++                    let result = match command.action {
++                        KittyAction::Transmit | KittyAction::TransmitAndDisplay => {
++                            Some(self.kitty_grid.register_virtual_transmit(&command))
++                        },
++                        KittyAction::Display => {
++                            Some(self.kitty_grid.register_virtual_display(&command))
++                        },
++                        // Query/Delete/Animate and friends don't register or
++                        // move a placement, so U=1 has nothing to change
++                        // about how they run: fall through to the normal
++                        // command path rather than adding a case for each.
++                        _ => None,
++                    };
++                    if let Some(result) = result {
++                        if result.is_ok() {
++                            self.mark_for_rerender();
++                        }
++                        (result, was_query)
++                    } else {
++                        (self.execute_kitty_command(command), was_query)
++                    }
++                } else {
++                    (self.execute_kitty_command(command), was_query)
++                }
+             },
+             Err(e) => (Err(e), false),
+         };
+diff --git a/zellij-server/src/panes/kitty_graphics/grid_state.rs b/zellij-server/src/panes/kitty_graphics/grid_state.rs
+index e9583ce..a1d0fa5 100644
+--- a/zellij-server/src/panes/kitty_graphics/grid_state.rs
++++ b/zellij-server/src/panes/kitty_graphics/grid_state.rs
+@@ -1,5 +1,6 @@
+ use super::parser::{DecodedImage, KittyCommand, KittyError, KittyErrorCode};
+ use super::store::{InternalImageId, KittyImageStore, ScaledImageKey};
++use super::NO_PLACEMENT_ID;
+ use crate::panes::sixel::PixelRect;
+ use std::cell::RefCell;
+ use std::collections::HashMap;
+@@ -73,6 +74,26 @@ impl KittyReplyData {
+     }
+ }
+ 
++/// A Unicode-placeholder (U=1) image registration. It carries no
++/// position of its own: the application draws U+10EEEE placeholder
++/// cells (image id in the fg color, optional placement id in the
++/// underline color, row/column in combining diacritics) and the render
++/// pass paints the matching fragment of this image wherever those
++/// cells currently are.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct KittyVirtualPlacement {
++    pub internal_id: InternalImageId,
++    /// From the p= key; 0 when the application didn't specify one, in
++    /// which case cells that don't select a placement via underline
++    /// color match it.
++    pub placement_id: u32,
++    /// Requested size in cells from the c=/r= keys; 0 = derive from
++    /// the image's pixel size at render time.
++    pub columns: u32,
++    pub rows: u32,
++    pub placement_uid: u64,
++}
++
+ #[derive(Debug, Clone)]
+ pub struct KittyGrid {
+     character_cell_size: Rc<RefCell<Option<SizeInPixels>>>,
+@@ -80,6 +101,7 @@ pub struct KittyGrid {
+     image_ids: HashMap<u32, InternalImageId>,
+     image_numbers: HashMap<u32, Vec<u32>>,
+     placements: Vec<KittyPlacement>,
++    virtual_placements: HashMap<u32, Vec<KittyVirtualPlacement>>,
+     next_synthetic_image_id: u32,
+     front_drops: u64,
+     merged_rows: u64,
+@@ -129,6 +151,7 @@ impl KittyGrid {
+             image_ids: HashMap::new(),
+             image_numbers: HashMap::new(),
+             placements: Vec::new(),
++            virtual_placements: HashMap::new(),
+             next_synthetic_image_id: u32::MAX,
+             front_drops: 0,
+             merged_rows: 0,
+@@ -214,6 +237,11 @@ impl KittyGrid {
+                     }
+                 }
+                 self.placements = kept;
++                if let Some(previous_virtuals) = self.virtual_placements.remove(&pane_image_id) {
++                    for previous in previous_virtuals {
++                        store.remove_placement_ref(previous.internal_id);
++                    }
++                }
+                 if store.get(old_internal).is_some() {
+                     store.free(old_internal);
+                 }
+@@ -243,6 +271,125 @@ impl KittyGrid {
+         self.kitty_image_store.borrow_mut().touch(internal);
+         Ok(pane_image_id)
+     }
++    /// Register a Unicode-placeholder (U=1) transmission (a=T/a=t):
++    /// store the image and remember the placement's requested cell
++    /// size, but create no positioned placement -- the placeholder
++    /// cells the application draws are the placement.
++    pub fn register_virtual_transmit(
++        &mut self,
++        command: &KittyCommand,
++    ) -> Result<KittyReplyData, KittyError> {
++        let image = match command.image.clone() {
++            Some(image) => image,
++            None => return Err(einval(command, "missing image data")),
++        };
++        let pane_image_id = self.transmit(command, image)?;
++        let internal = match self.image_ids.get(&pane_image_id).copied() {
++            Some(internal) => internal,
++            None => return Err(enoent(command, "unknown image id")),
++        };
++        self.upsert_virtual_placement(pane_image_id, internal, command);
++        Ok(KittyReplyData {
++            image_id: Some(pane_image_id),
++            image_number: command.image_number,
++            placement_id: command.placement_id,
++            quiet: command.quiet,
++        })
++    }
++    /// Register a Unicode-placeholder (U=1) placement over an
++    /// already-transmitted image (a=p): the protocol's canonical
++    /// two-step flow is `a=t` with the data followed by `a=p,U=1` with
++    /// the placement geometry.
++    pub fn register_virtual_display(
++        &mut self,
++        command: &KittyCommand,
++    ) -> Result<KittyReplyData, KittyError> {
++        let (pane_image_id, internal) = self.resolve_display_target(command)?;
++        self.upsert_virtual_placement(pane_image_id, internal, command);
++        Ok(KittyReplyData {
++            image_id: Some(pane_image_id),
++            image_number: command.image_number,
++            placement_id: command.placement_id,
++            quiet: command.quiet,
++        })
++    }
++    fn delete_virtuals<F: Fn(u32, &KittyVirtualPlacement) -> bool>(
++        virtual_placements: &mut HashMap<u32, Vec<KittyVirtualPlacement>>,
++        store: &mut KittyImageStore,
++        free_image: bool,
++        matches: F,
++    ) {
++        for (image_id, placements) in virtual_placements.iter_mut() {
++            placements.retain(|placement| {
++                if matches(*image_id, placement) {
++                    if free_image {
++                        store.free(placement.internal_id);
++                    } else {
++                        store.remove_placement_ref(placement.internal_id);
++                    }
++                    false
++                } else {
++                    true
++                }
++            });
++        }
++        virtual_placements.retain(|_, placements| !placements.is_empty());
++    }
++    fn upsert_virtual_placement(
++        &mut self,
++        pane_image_id: u32,
++        internal: InternalImageId,
++        command: &KittyCommand,
++    ) {
++        let placement_id = command.placement_id.unwrap_or(NO_PLACEMENT_ID);
++        let store = self.kitty_image_store.clone();
++        let placements = self.virtual_placements.entry(pane_image_id).or_default();
++        let mut reused_uid = None;
++        placements.retain(|placement| {
++            if placement.placement_id == placement_id {
++                store
++                    .borrow_mut()
++                    .remove_placement_ref(placement.internal_id);
++                reused_uid = Some(placement.placement_uid);
++                false
++            } else {
++                true
++            }
++        });
++        let placement_uid = match reused_uid {
++            Some(uid) => uid,
++            None => store.borrow_mut().next_placement_uid(),
++        };
++        store.borrow_mut().add_placement_ref(internal);
++        placements.push(KittyVirtualPlacement {
++            internal_id: internal,
++            placement_id,
++            columns: command.columns,
++            rows: command.rows,
++            placement_uid,
++        });
++    }
++    /// The virtual placement a placeholder cell selects: an exact
++    /// placement-id match when the cell's underline color names one,
++    /// otherwise the most recently registered placement of the image.
++    pub fn virtual_placement(
++        &self,
++        image_id: u32,
++        placement_id: u32,
++    ) -> Option<KittyVirtualPlacement> {
++        let placements = self.virtual_placements.get(&image_id)?;
++        if placement_id != NO_PLACEMENT_ID {
++            placements
++                .iter()
++                .find(|placement| placement.placement_id == placement_id)
++                .copied()
++        } else {
++            placements.last().copied()
++        }
++    }
++    pub fn has_virtual_placements(&self) -> bool {
++        !self.virtual_placements.is_empty()
++    }
+     pub fn resolve_display_target(
+         &self,
+         command: &KittyCommand,
+@@ -589,6 +736,36 @@ impl KittyGrid {
+                 }
+             }
+             self.placements = kept;
++            // Virtual (Unicode-placeholder) placements have no position,
++            // so of the delete specifiers only the id-addressed ones
++            // (d=i/n and the d=r id range) can match them.
++            match lower {
++                'i' | 'n' => {
++                    if let Some(target) = target_image_id {
++                        Self::delete_virtuals(
++                            &mut self.virtual_placements,
++                            &mut store,
++                            uppercase,
++                            |image_id, placement| {
++                                image_id == target
++                                    && command
++                                        .placement_id
++                                        .map(|placement_id| placement.placement_id == placement_id)
++                                        .unwrap_or(true)
++                            },
++                        );
++                    }
++                },
++                'r' => {
++                    Self::delete_virtuals(
++                        &mut self.virtual_placements,
++                        &mut store,
++                        uppercase,
++                        |image_id, _| image_id >= command.source_x && image_id <= command.source_y,
++                    );
++                },
++                _ => {},
++            }
+         }
+         if uppercase {
+             match lower {
+@@ -931,6 +1108,11 @@ impl KittyGrid {
+         for placement in self.placements.drain(..) {
+             store.free(placement.internal_id);
+         }
++        for (_, previous_placements) in self.virtual_placements.drain() {
++            for previous in previous_placements {
++                store.free(previous.internal_id);
++            }
++        }
+     }
+     pub fn clear_visible_placements(&mut self, scrollback_size_in_lines: usize) {
+         let cell_size = { *self.character_cell_size.borrow() };
+diff --git a/zellij-server/src/panes/kitty_graphics/mod.rs b/zellij-server/src/panes/kitty_graphics/mod.rs
+index 6104e2c..489fe17 100644
+--- a/zellij-server/src/panes/kitty_graphics/mod.rs
++++ b/zellij-server/src/panes/kitty_graphics/mod.rs
+@@ -1,11 +1,13 @@
+ pub mod grid_state;
+ pub mod interceptor;
+ pub mod parser;
++pub mod placeholders;
+ pub mod replies;
+ pub mod store;
+ pub use grid_state::*;
+ pub use interceptor::*;
+ pub use parser::*;
++pub use placeholders::*;
+ pub use replies::*;
+ pub use store::*;
+ 
+@@ -15,6 +17,12 @@ pub struct KittyHostCapability {
+     pub zlib: bool,
+ }
+ 
++/// The kitty graphics protocol's sentinel for "no placement id was given" -
++/// both on the wire (an absent `p=` key) and in the underline-color channel
++/// placeholder cells carry it in (an unset/default underline color decodes
++/// to this).
++pub const NO_PLACEMENT_ID: u32 = 0;
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum KittyHostSupport {
+     Supported,
+diff --git a/zellij-server/src/panes/kitty_graphics/parser.rs b/zellij-server/src/panes/kitty_graphics/parser.rs
+index cc9887b..88e53a4 100644
+--- a/zellij-server/src/panes/kitty_graphics/parser.rs
++++ b/zellij-server/src/panes/kitty_graphics/parser.rs
+@@ -103,6 +103,10 @@ pub struct KittyCommand {
+     pub suppress_cursor_movement: bool,
+     pub delete_specifier: Option<char>,
+     pub image: Option<DecodedImage>,
++    /// U=1: this command creates a virtual (Unicode-placeholder)
++    /// placement rather than a positioned one. See
++    /// kitty_graphics::placeholders.
++    pub unicode_placeholder: bool,
+ }
+ 
+ impl Default for KittyCommand {
+@@ -133,6 +137,7 @@ impl Default for KittyCommand {
+             suppress_cursor_movement: false,
+             delete_specifier: None,
+             image: None,
++            unicode_placeholder: false,
+         }
+     }
+ }
+@@ -495,10 +500,7 @@ pub fn parse_control_data(control: &[u8]) -> Result<KittyCommand, KittyError> {
+             b"U" => match parse_u32(value) {
+                 Some(0) => {},
+                 Some(_) => {
+-                    return Err(echo.error(
+-                        KittyErrorCode::Enotsupported,
+-                        "unicode placeholders are not supported",
+-                    ));
++                    command.unicode_placeholder = true;
+                 },
+                 None => {
+                     return Err(echo.error(KittyErrorCode::Einval, "invalid value for key 'U'"));
+diff --git a/zellij-server/src/panes/kitty_graphics/placeholders.rs b/zellij-server/src/panes/kitty_graphics/placeholders.rs
+new file mode 100644
+index 0000000..36d245f
+--- /dev/null
++++ b/zellij-server/src/panes/kitty_graphics/placeholders.rs
+@@ -0,0 +1,124 @@
++//! Unicode-placeholder (U=1) placements for the kitty graphics protocol.
++//!
++//! Applications place images by printing U+10EEEE cells. The image id
++//! lives in the cell's foreground color (24-bit for truecolor SGR,
++//! 8-bit for a 256-color index), an optional placement id in the
++//! underline color, and up to three combining diacritics per cell
++//! encode the image row, image column and the most significant byte of
++//! the image id. Missing diacritics are inferred from the cell to the
++//! left.
++//!
++//! The grid attaches the diacritics to the placeholder cell like any other
++//! combining mark, so a placeholder cell moves through scrollback, reflow and
++//! clears like any other styled character. A render-time viewport scan
++//! (grid::placeholder_kitty_chunks) decodes the visible cells into image chunks.
++
++use crate::panes::terminal_character::TerminalCharacter;
++
++/// The kitty graphics protocol's Unicode placeholder codepoint.
++pub const PLACEHOLDER_CHAR: char = '\u{10EEEE}';
++
++/// What one placeholder cell shows: the image row/column, and the most
++/// significant byte of the image id (the low 24 bits ride in the cell's
++/// foreground color).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub struct PlaceholderCell {
++    pub image_row: u32,
++    pub image_column: u32,
++    pub image_id_msb: u32,
++}
++
++/// Decode a placeholder cell's diacritics. `left` is the placeholder cell
++/// directly to the left when its foreground and underline colors match this
++/// one; missing diacritics are inherited from it following the protocol's
++/// left-to-right rules.
++pub fn decode_placeholder(
++    cell: &TerminalCharacter,
++    left: Option<PlaceholderCell>,
++) -> PlaceholderCell {
++    let mut marks = [0u32; 3];
++    let mut count = 0;
++    let mut is_base = true;
++    let mut done = false;
++    cell.for_each_char(|c| {
++        if std::mem::take(&mut is_base) || done || count == marks.len() {
++            return;
++        }
++        match diacritic_index(c) {
++            Some(index) => {
++                marks[count] = index;
++                count += 1;
++            },
++            None => done = true,
++        }
++    });
++    let next = left.map(|left| PlaceholderCell {
++        image_column: left.image_column + 1,
++        ..left
++    });
++    match marks[..count] {
++        [] => next.unwrap_or_default(),
++        [image_row] => next
++            .filter(|next| next.image_row == image_row)
++            .unwrap_or(PlaceholderCell {
++                image_row,
++                ..Default::default()
++            }),
++        [image_row, image_column] => PlaceholderCell {
++            image_row,
++            image_column,
++            image_id_msb: next
++                .filter(|next| next.image_row == image_row && next.image_column == image_column)
++                .map_or(0, |next| next.image_id_msb),
++        },
++        [image_row, image_column, image_id_msb, ..] => PlaceholderCell {
++            image_row,
++            image_column,
++            image_id_msb,
++        },
++    }
++}
++
++/// The 298-entry row/column diacritic table from kitty's
++/// rowcolumn-diacritics.txt: codepoint KITTY_DIACRITICS[i] encodes
++/// index i. Ascending, so lookups binary-search.
++pub const KITTY_DIACRITICS: [u32; 298] = [
++    0x0305, 0x030D, 0x030E, 0x0310, 0x0312, 0x033D, 0x033E, 0x033F, 0x0346, 0x034A, 0x034B, 0x034C,
++    0x0350, 0x0351, 0x0352, 0x0357, 0x035B, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369,
++    0x036A, 0x036B, 0x036C, 0x036D, 0x036E, 0x036F, 0x0483, 0x0484, 0x0485, 0x0486, 0x0487, 0x0592,
++    0x0593, 0x0594, 0x0595, 0x0597, 0x0598, 0x0599, 0x059C, 0x059D, 0x059E, 0x059F, 0x05A0, 0x05A1,
++    0x05A8, 0x05A9, 0x05AB, 0x05AC, 0x05AF, 0x05C4, 0x0610, 0x0611, 0x0612, 0x0613, 0x0614, 0x0615,
++    0x0616, 0x0617, 0x0657, 0x0658, 0x0659, 0x065A, 0x065B, 0x065D, 0x065E, 0x06D6, 0x06D7, 0x06D8,
++    0x06D9, 0x06DA, 0x06DB, 0x06DC, 0x06DF, 0x06E0, 0x06E1, 0x06E2, 0x06E4, 0x06E7, 0x06E8, 0x06EB,
++    0x06EC, 0x0730, 0x0732, 0x0733, 0x0735, 0x0736, 0x073A, 0x073D, 0x073F, 0x0740, 0x0741, 0x0743,
++    0x0745, 0x0747, 0x0749, 0x074A, 0x07EB, 0x07EC, 0x07ED, 0x07EE, 0x07EF, 0x07F0, 0x07F1, 0x07F3,
++    0x0816, 0x0817, 0x0818, 0x0819, 0x081B, 0x081C, 0x081D, 0x081E, 0x081F, 0x0820, 0x0821, 0x0822,
++    0x0823, 0x0825, 0x0826, 0x0827, 0x0829, 0x082A, 0x082B, 0x082C, 0x082D, 0x0951, 0x0953, 0x0954,
++    0x0F82, 0x0F83, 0x0F86, 0x0F87, 0x135D, 0x135E, 0x135F, 0x17DD, 0x193A, 0x1A17, 0x1A75, 0x1A76,
++    0x1A77, 0x1A78, 0x1A79, 0x1A7A, 0x1A7B, 0x1A7C, 0x1B6B, 0x1B6D, 0x1B6E, 0x1B6F, 0x1B70, 0x1B71,
++    0x1B72, 0x1B73, 0x1CD0, 0x1CD1, 0x1CD2, 0x1CDA, 0x1CDB, 0x1CE0, 0x1DC0, 0x1DC1, 0x1DC3, 0x1DC4,
++    0x1DC5, 0x1DC6, 0x1DC7, 0x1DC8, 0x1DC9, 0x1DCB, 0x1DCC, 0x1DD1, 0x1DD2, 0x1DD3, 0x1DD4, 0x1DD5,
++    0x1DD6, 0x1DD7, 0x1DD8, 0x1DD9, 0x1DDA, 0x1DDB, 0x1DDC, 0x1DDD, 0x1DDE, 0x1DDF, 0x1DE0, 0x1DE1,
++    0x1DE2, 0x1DE3, 0x1DE4, 0x1DE5, 0x1DE6, 0x1DFE, 0x20D0, 0x20D1, 0x20D4, 0x20D5, 0x20D6, 0x20D7,
++    0x20DB, 0x20DC, 0x20E1, 0x20E7, 0x20E9, 0x20F0, 0x2CEF, 0x2CF0, 0x2CF1, 0x2DE0, 0x2DE1, 0x2DE2,
++    0x2DE3, 0x2DE4, 0x2DE5, 0x2DE6, 0x2DE7, 0x2DE8, 0x2DE9, 0x2DEA, 0x2DEB, 0x2DEC, 0x2DED, 0x2DEE,
++    0x2DEF, 0x2DF0, 0x2DF1, 0x2DF2, 0x2DF3, 0x2DF4, 0x2DF5, 0x2DF6, 0x2DF7, 0x2DF8, 0x2DF9, 0x2DFA,
++    0x2DFB, 0x2DFC, 0x2DFD, 0x2DFE, 0x2DFF, 0xA66F, 0xA67C, 0xA67D, 0xA6F0, 0xA6F1, 0xA8E0, 0xA8E1,
++    0xA8E2, 0xA8E3, 0xA8E4, 0xA8E5, 0xA8E6, 0xA8E7, 0xA8E8, 0xA8E9, 0xA8EA, 0xA8EB, 0xA8EC, 0xA8ED,
++    0xA8EE, 0xA8EF, 0xA8F0, 0xA8F1, 0xAAB0, 0xAAB2, 0xAAB3, 0xAAB7, 0xAAB8, 0xAABE, 0xAABF, 0xAAC1,
++    0xFB1E, 0xFE20, 0xFE21, 0xFE22, 0xFE23, 0xFE24, 0xFE25, 0xFE26, 0x10A0F, 0x10A38, 0x1D185,
++    0x1D186, 0x1D187, 0x1D188, 0x1D189, 0x1D1AA, 0x1D1AB, 0x1D1AC, 0x1D1AD, 0x1D242, 0x1D243,
++    0x1D244,
++];
++
++/// The row/column/id-msb value a kitty diacritic encodes, if any.
++pub fn diacritic_index(character: char) -> Option<u32> {
++    KITTY_DIACRITICS
++        .binary_search(&(character as u32))
++        .ok()
++        .map(|index| index as u32)
++}
++
++#[cfg(test)]
++#[path = "./unit/placeholders_tests.rs"]
++mod placeholders_tests;
+diff --git a/zellij-server/src/panes/kitty_graphics/unit/grid_state_tests.rs b/zellij-server/src/panes/kitty_graphics/unit/grid_state_tests.rs
+index d29e97c..858fdd2 100644
+--- a/zellij-server/src/panes/kitty_graphics/unit/grid_state_tests.rs
++++ b/zellij-server/src/panes/kitty_graphics/unit/grid_state_tests.rs
+@@ -382,3 +382,180 @@ fn a_scaled_placement_emits_from_the_origin_of_its_cropped_variant() {
+     assert_eq!(placement.source_rect.x, 8);
+     assert_eq!(placement.source_rect.y, 10);
+ }
++
++mod virtual_placements {
++    use super::*;
++    use crate::panes::kitty_graphics::parser::{
++        DecodedImage, KittyAction, KittyCommand, KittyFormat,
++    };
++
++    fn virtual_transmit_command(image_id: u32, columns: u32, rows: u32) -> KittyCommand {
++        KittyCommand {
++            action: KittyAction::TransmitAndDisplay,
++            image_id: Some(image_id),
++            columns,
++            rows,
++            unicode_placeholder: true,
++            image: Some(DecodedImage {
++                bytes: vec![255; 4 * 4 * 4],
++                width: 4,
++                height: 4,
++                format: KittyFormat::Rgba32,
++            }),
++            ..Default::default()
++        }
++    }
++
++    fn delete_command(specifier: char, image_id: Option<u32>) -> KittyCommand {
++        KittyCommand {
++            action: KittyAction::Delete,
++            delete_specifier: Some(specifier),
++            image_id,
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn register_virtual_transmit_stores_image_and_placement() {
++        let mut grid = test_grid();
++        let reply = grid
++            .register_virtual_transmit(&virtual_transmit_command(7, 20, 5))
++            .unwrap();
++        assert_eq!(reply.image_id, Some(7));
++        assert!(grid.has_virtual_placements());
++        let placement = grid.virtual_placement(7, 0).unwrap();
++        assert_eq!((placement.columns, placement.rows), (20, 5));
++        assert_eq!(
++            grid.kitty_image_store.borrow().image_count(),
++            1,
++            "image is stored"
++        );
++        assert_eq!(
++            grid.kitty_image_store
++                .borrow()
++                .refcount(placement.internal_id),
++            Some(1),
++            "the virtual placement holds one ref"
++        );
++    }
++
++    #[test]
++    fn plain_retransmit_under_same_id_replaces_virtual_placement() {
++        let mut grid = test_grid();
++        grid.register_virtual_transmit(&virtual_transmit_command(7, 20, 5))
++            .unwrap();
++        let mut plain = virtual_transmit_command(7, 0, 0);
++        plain.unicode_placeholder = false;
++        let image = plain.image.take().unwrap();
++        grid.transmit(&plain, image).unwrap();
++        assert!(
++            !grid.has_virtual_placements(),
++            "the old virtual placement is dropped with its image"
++        );
++        assert_eq!(
++            grid.kitty_image_store.borrow().image_count(),
++            1,
++            "only the newly transmitted image remains"
++        );
++    }
++
++    #[test]
++    fn register_virtual_display_places_an_already_transmitted_image() {
++        let mut grid = test_grid();
++        let mut transmit = virtual_transmit_command(9, 0, 0);
++        transmit.unicode_placeholder = false;
++        let image = transmit.image.take().unwrap();
++        grid.transmit(&transmit, image).unwrap();
++        let display = KittyCommand {
++            action: KittyAction::Display,
++            image_id: Some(9),
++            columns: 10,
++            rows: 3,
++            unicode_placeholder: true,
++            ..Default::default()
++        };
++        grid.register_virtual_display(&display).unwrap();
++        let placement = grid.virtual_placement(9, 0).unwrap();
++        assert_eq!((placement.columns, placement.rows), (10, 3));
++    }
++
++    #[test]
++    fn register_virtual_display_for_unknown_image_errors() {
++        let mut grid = test_grid();
++        let display = KittyCommand {
++            action: KittyAction::Display,
++            image_id: Some(42),
++            unicode_placeholder: true,
++            ..Default::default()
++        };
++        assert!(grid.register_virtual_display(&display).is_err());
++    }
++
++    #[test]
++    fn placement_id_selection_and_reregistration() {
++        let mut grid = test_grid();
++        let mut first = virtual_transmit_command(7, 20, 5);
++        first.placement_id = Some(1);
++        grid.register_virtual_transmit(&first).unwrap();
++        let second = KittyCommand {
++            action: KittyAction::Display,
++            image_id: Some(7),
++            placement_id: Some(2),
++            columns: 10,
++            rows: 2,
++            unicode_placeholder: true,
++            ..Default::default()
++        };
++        grid.register_virtual_display(&second).unwrap();
++        assert_eq!(grid.virtual_placement(7, 1).unwrap().columns, 20);
++        assert_eq!(grid.virtual_placement(7, 2).unwrap().columns, 10);
++        // no placement selected -> the most recently registered one
++        assert_eq!(grid.virtual_placement(7, 0).unwrap().columns, 10);
++        let first_uid = grid.virtual_placement(7, 1).unwrap().placement_uid;
++        let mut replacement = second.clone();
++        replacement.placement_id = Some(1);
++        grid.register_virtual_display(&replacement).unwrap();
++        assert_eq!(
++            grid.virtual_placement(7, 1).unwrap().placement_uid,
++            first_uid,
++            "re-registering a placement id keeps its uid"
++        );
++    }
++
++    #[test]
++    fn id_and_range_deletes_remove_virtual_placements() {
++        let mut grid = test_grid();
++        grid.register_virtual_transmit(&virtual_transmit_command(7, 20, 5))
++            .unwrap();
++        grid.register_virtual_transmit(&virtual_transmit_command(8, 20, 5))
++            .unwrap();
++        grid.delete(&delete_command('i', Some(7)), (0, 0), (10, 10), 0)
++            .unwrap();
++        assert!(grid.virtual_placement(7, 0).is_none());
++        assert!(grid.virtual_placement(8, 0).is_some());
++        let range = KittyCommand {
++            action: KittyAction::Delete,
++            delete_specifier: Some('R'),
++            source_x: 1,
++            source_y: 100,
++            ..Default::default()
++        };
++        grid.delete(&range, (0, 0), (10, 10), 0).unwrap();
++        assert!(!grid.has_virtual_placements());
++        assert_eq!(
++            grid.kitty_image_store.borrow().image_count(),
++            0,
++            "an uppercase range delete frees the images"
++        );
++    }
++
++    #[test]
++    fn clear_all_placements_frees_virtual_images() {
++        let mut grid = test_grid();
++        grid.register_virtual_transmit(&virtual_transmit_command(7, 20, 5))
++            .unwrap();
++        grid.clear_all_placements();
++        assert!(!grid.has_virtual_placements());
++        assert_eq!(grid.kitty_image_store.borrow().image_count(), 0);
++    }
++}
+diff --git a/zellij-server/src/panes/kitty_graphics/unit/parser_tests.rs b/zellij-server/src/panes/kitty_graphics/unit/parser_tests.rs
+index 71ccea7..24127c9 100644
+--- a/zellij-server/src/panes/kitty_graphics/unit/parser_tests.rs
++++ b/zellij-server/src/panes/kitty_graphics/unit/parser_tests.rs
+@@ -218,10 +218,22 @@ fn known_but_unsupported_keys_do_not_break_valid_command() {
+ }
+ 
+ #[test]
+-fn unicode_placeholder_key_is_enotsupported() {
++fn unicode_placeholder_key_is_accepted_and_flagged() {
+     let mut parser = KittyCommandParser::new();
+-    let err = parse_one(&mut parser, b"a=T,U=1,f=24,s=1,v=1;AAAA").unwrap_err();
+-    assert_eq!(err.code, KittyErrorCode::Enotsupported);
++    let command = parse_one(&mut parser, b"a=T,U=1,f=24,s=1,v=1,c=20,r=5;AAAA").unwrap();
++    assert!(command.unicode_placeholder);
++    assert_eq!(command.columns, 20);
++    assert_eq!(command.rows, 5);
++    assert!(command.image.is_some());
++}
++
++#[test]
++fn unicode_placeholder_key_absent_or_zero_is_not_flagged() {
++    let mut parser = KittyCommandParser::new();
++    let command = parse_one(&mut parser, b"a=T,U=0,f=24,s=1,v=1;AAAA").unwrap();
++    assert!(!command.unicode_placeholder);
++    let command = parse_one(&mut parser, b"a=T,f=24,s=1,v=1;AAAA").unwrap();
++    assert!(!command.unicode_placeholder);
+ }
+ 
+ #[test]
+diff --git a/zellij-server/src/panes/kitty_graphics/unit/placeholders_tests.rs b/zellij-server/src/panes/kitty_graphics/unit/placeholders_tests.rs
+new file mode 100644
+index 0000000..7862ad9
+--- /dev/null
++++ b/zellij-server/src/panes/kitty_graphics/unit/placeholders_tests.rs
+@@ -0,0 +1,68 @@
++use super::super::placeholders::*;
++use crate::panes::terminal_character::TerminalCharacter;
++
++fn placeholder(marks: &[char]) -> TerminalCharacter {
++    let mut cell = TerminalCharacter::new(PLACEHOLDER_CHAR);
++    for mark in marks {
++        assert!(cell.attach(*mark));
++    }
++    cell
++}
++
++fn cell(image_row: u32, image_column: u32, image_id_msb: u32) -> PlaceholderCell {
++    PlaceholderCell {
++        image_row,
++        image_column,
++        image_id_msb,
++    }
++}
++
++#[test]
++fn table_is_sorted_for_binary_search() {
++    for window in KITTY_DIACRITICS.windows(2) {
++        assert!(window[0] < window[1]);
++    }
++}
++
++#[test]
++fn diacritic_lookup() {
++    assert_eq!(diacritic_index('\u{0305}'), Some(0));
++    assert_eq!(diacritic_index('\u{030D}'), Some(1));
++    assert_eq!(diacritic_index('\u{1D244}'), Some(297));
++    assert_eq!(diacritic_index('a'), None);
++}
++
++#[test]
++fn all_three_diacritics_are_decoded() {
++    let decoded = decode_placeholder(&placeholder(&['\u{030D}', '\u{030E}', '\u{0310}']), None);
++    assert_eq!(decoded, cell(1, 2, 3));
++}
++
++#[test]
++fn missing_diacritics_follow_the_left_to_right_rules() {
++    let left = Some(cell(1, 4, 7));
++    // no diacritics: same row, next column, same id byte
++    assert_eq!(decode_placeholder(&placeholder(&[]), left), cell(1, 5, 7));
++    // no left neighbour: everything defaults to zero
++    assert_eq!(decode_placeholder(&placeholder(&[]), None), cell(0, 0, 0));
++    // row only, same row as the left cell: continue it
++    assert_eq!(
++        decode_placeholder(&placeholder(&['\u{030D}']), left),
++        cell(1, 5, 7)
++    );
++    // row only, different row: start a new row at column 0
++    assert_eq!(
++        decode_placeholder(&placeholder(&['\u{0305}']), left),
++        cell(0, 0, 0)
++    );
++    // row and column continuing the left cell: inherit the id byte
++    assert_eq!(
++        decode_placeholder(&placeholder(&['\u{030D}', '\u{033D}']), left),
++        cell(1, 5, 7)
++    );
++    // row and column not continuing it: id byte is zero
++    assert_eq!(
++        decode_placeholder(&placeholder(&['\u{030D}', '\u{0305}']), left),
++        cell(1, 0, 0)
++    );
++}
+diff --git a/zellij-server/src/panes/unit/grid_tests.rs b/zellij-server/src/panes/unit/grid_tests.rs
+index b7dd043..73665c8 100644
+--- a/zellij-server/src/panes/unit/grid_tests.rs
++++ b/zellij-server/src/panes/unit/grid_tests.rs
+@@ -7385,6 +7385,171 @@ fn kitty_cursor_unmoved_with_c1() {
+     assert_eq!((cursor_x, cursor_y), (0, 0));
+ }
+ 
++#[test]
++fn kitty_unicode_placeholders_render_image_rows() {
++    use crate::panes::kitty_graphics::PLACEHOLDER_CHAR;
++    let (mut grid, _kitty_image_store) = new_kitty_grid(10, 20);
++    let mut vte_parser = vt_parser::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    // a 30x40 px image in a 3x2 cell placement fills it exactly (cells are 10x20)
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        &kitty_apc(
++            "a=T,U=1,f=32,s=30,v=40,i=42,c=3,r=2,q=2",
++            &rgba_raster(30, 40),
++        ),
++    );
++    // the protocol's own example: only the first cell of each row names its
++    // row, the rest inherit row and next column from the cell to the left
++    let rows = format!(
++        "\x1b[38;5;42m{p}\u{0305}{p}{p}\r\n{p}\u{030D}{p}{p}\x1b[0m",
++        p = PLACEHOLDER_CHAR
++    );
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        rows.as_bytes(),
++    );
++    let mut chunks = grid.placeholder_kitty_chunks(0, 0);
++    chunks.sort_by_key(|chunk| chunk.cell_y);
++    let geometry: Vec<_> = chunks
++        .iter()
++        .map(|chunk| {
++            (
++                chunk.cell_x,
++                chunk.cell_y,
++                chunk.source_px_x,
++                chunk.source_px_y,
++                chunk.source_px_width,
++                chunk.source_px_height,
++            )
++        })
++        .collect();
++    assert_eq!(geometry, vec![(0, 0, 0, 0, 30, 20), (0, 1, 0, 20, 30, 20)]);
++}
++
++#[test]
++fn kitty_unicode_placeholders_are_rejected_without_host_graphics() {
++    let (mut grid, kitty_image_store) = new_kitty_grid(10, 20);
++    let mut vte_parser = vt_parser::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    grid.update_kitty_host_support(KittyHostSupport::Unsupported);
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        &kitty_apc("a=T,U=1,f=32,s=30,v=40,i=42,c=3,r=2", &rgba_raster(30, 40)),
++    );
++    let reply = String::from_utf8(grid.pending_messages_to_pty[0].clone()).unwrap();
++    assert!(reply.starts_with("\x1b_Gi=42;ENOTSUPPORTED"));
++    assert_eq!(kitty_image_store.borrow().image_count(), 0);
++}
++
++#[test]
++fn kitty_unicode_placeholders_letterbox_the_image_in_its_box() {
++    use crate::panes::kitty_graphics::PLACEHOLDER_CHAR;
++    let (mut grid, _kitty_image_store) = new_kitty_grid(10, 20);
++    let mut vte_parser = vt_parser::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    // a square image in a 30x40 px box scales to 30x30, centered 5 px down
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        &kitty_apc(
++            "a=T,U=1,f=32,s=20,v=20,i=42,c=3,r=2,q=2",
++            &rgba_raster(20, 20),
++        ),
++    );
++    let rows = format!(
++        "\x1b[38;5;42m{p}\u{0305}{p}{p}\r\n{p}\u{030D}{p}{p}\x1b[0m",
++        p = PLACEHOLDER_CHAR
++    );
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        rows.as_bytes(),
++    );
++    let mut chunks = grid.placeholder_kitty_chunks(0, 0);
++    chunks.sort_by_key(|chunk| chunk.cell_y);
++    let geometry: Vec<_> = chunks
++        .iter()
++        .map(|chunk| {
++            (
++                chunk.cell_y,
++                chunk.source_px_y,
++                chunk.source_px_height,
++                chunk.cell_offset_y,
++                chunk.scaled_image.map(|key| key.size),
++            )
++        })
++        .collect();
++    assert_eq!(
++        geometry,
++        vec![
++            (0, 0, 15, 5, Some((30, 30))),
++            (1, 15, 15, 0, Some((30, 30)))
++        ]
++    );
++}
++
++#[test]
++fn kitty_unicode_placeholders_past_a_shrunk_edge_are_not_painted() {
++    use crate::panes::kitty_graphics::PLACEHOLDER_CHAR;
++    // a full-screen app (alternate screen) with an image at column 30; the pane
++    // then narrows to 20 columns, as when a new pane is split off beside it.
++    // The alternate screen keeps the cells past the new edge, so the scan has
++    // to stop at the width or the image is painted over the neighbouring pane.
++    let (mut grid, _kitty_image_store) = new_kitty_grid(10, 40);
++    let mut vte_parser = vt_parser::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    feed_kitty_bytes(&mut grid, &mut vte_parser, &mut interceptor, b"\x1b[?1049h");
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        &kitty_apc(
++            "a=T,U=1,f=32,s=20,v=20,i=42,c=2,r=1,q=2",
++            &rgba_raster(20, 20),
++        ),
++    );
++    let row = format!(
++        "\x1b[1;31H\x1b[38;5;42m{p}\u{0305}{p}\x1b[0m",
++        p = PLACEHOLDER_CHAR
++    );
++    feed_kitty_bytes(&mut grid, &mut vte_parser, &mut interceptor, row.as_bytes());
++    assert_eq!(grid.placeholder_kitty_chunks(0, 0).len(), 1);
++    grid.change_size(10, 20);
++    assert!(grid.placeholder_kitty_chunks(0, 0).is_empty());
++}
++
++#[test]
++fn kitty_unicode_placeholders_are_blanked_for_the_host_terminal() {
++    use crate::panes::kitty_graphics::PLACEHOLDER_CHAR;
++    let (mut grid, _kitty_image_store) = new_kitty_grid(10, 20);
++    let mut vte_parser = vt_parser::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    let text = format!("\x1b[38;5;42m{}\u{0305}\u{0305}x", PLACEHOLDER_CHAR);
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        text.as_bytes(),
++    );
++    let (chunks, _, _) = grid.read_changes(0, 0);
++    let text: String = chunks[0]
++        .terminal_characters
++        .iter()
++        .take(2)
++        .map(|character| character.text().into_owned())
++        .collect();
++    assert_eq!(text, " x");
++}
++
+ #[test]
+ fn kitty_placement_survives_text_overwrite_and_erase() {
+     let (mut grid, _kitty_image_store) = new_kitty_grid(20, 40);

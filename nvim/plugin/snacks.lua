@@ -2,6 +2,9 @@ vim.pack.add({
   'https://github.com/folke/snacks.nvim',
 })
 
+-- Device pixels per CSS pixel of mermaid renders.
+local MERMAID_SCALE = '3'
+
 ---@type snacks.Config
 require('snacks').setup({
   bigfile = {
@@ -43,6 +46,28 @@ require('snacks').setup({
     enabled = true,
     replace_netrw = true,
   },
+  image = {
+    enabled = true,
+    doc = {
+      inline = true,
+      float = true,
+      max_width = 120,
+      max_height = 50,
+      -- A diagram replaces its source, shown again while the cursor is in it.
+      conceal = function(_, type)
+        return type == 'math' or type == 'chart'
+      end,
+    },
+    resolve = function(_, src)
+      return require('linear_uploads').resolve(src)
+    end,
+    convert = {
+      mermaid = function()
+        local theme = vim.o.background == 'light' and 'neutral' or 'dark'
+        return { '-i', '{src}', '-o', '{file}', '-b', 'transparent', '-t', theme, '-s', MERMAID_SCALE }
+      end,
+    },
+  },
   input = { enabled = true },
   picker = {
     enabled = true,
@@ -63,6 +88,96 @@ require('snacks').setup({
     },
   },
 })
+
+-- mmdc writes its PNG at 72 DPI whatever the scale, and snacks sizes an image by its DPI. Stamping
+-- the scale into the DPI keeps the diagram's size while the terminal downsamples the extra pixels.
+-- snacks reads the DPI in the file's own unit, per centimeter for a PNG: identify reports it per inch.
+do
+  local function upvalue(fn, name)
+    for index = 1, math.huge do
+      local upvalue_name, value = debug.getupvalue(fn, index)
+      if upvalue_name == nil or upvalue_name == name then
+        return value
+      end
+    end
+  end
+  local Convert = upvalue(require('snacks.image.convert').convert, 'Convert')
+  local commands = Convert and upvalue(Convert._resolve, 'commands')
+  if commands and commands.mmd and commands.identify then
+    for _, identify in ipairs(commands.identify.cmd) do
+      for index, arg in ipairs(identify.args) do
+        if arg == '-format' then
+          table.insert(identify.args, index, '-units')
+          table.insert(identify.args, index + 1, 'PixelsPerInch')
+          break
+        end
+      end
+    end
+    -- snacks also calls on_done for a step whose file is already cached; only a fresh render needs it.
+    commands.mmd.on_done = function(step)
+      if not step.proc then
+        return
+      end
+      local density = tostring(72 * tonumber(MERMAID_SCALE))
+      vim.system({ 'magick', step.file, '-units', 'PixelsPerInch', '-density', density, step.file }):wait()
+    end
+  else
+    vim.notify('snacks.image changed: mermaid diagrams render at low resolution', vim.log.levels.WARN)
+  end
+
+  -- snacks fits an image to the window's full width, sign and number columns included, which
+  -- pushes its right edge out of the window.
+  local Placement = require('snacks.image.placement')
+  local state = Placement.state
+  function Placement:state()
+    if self.configured_max_width == nil then
+      self.configured_max_width = self.opts.max_width or false
+    end
+    local max_width = self.configured_max_width or math.huge
+    for _, win in ipairs(self:wins()) do
+      local info = vim.fn.getwininfo(win)[1]
+      max_width = math.min(max_width, info.width - info.textoff)
+    end
+    self.opts.max_width = max_width ~= math.huge and max_width or nil
+    return state(self)
+  end
+end
+
+-- zellij draws kitty graphics since 0.45, which snacks predates. Unicode placeholders (inline
+-- images) need the patched zellij of pkgs/zellij, which a session started before it lacks: a kitty
+-- query with `U=1` answers OK only there. Without them snacks shows images in a float. The answer
+-- comes before the one to snacks' own detection query, sent later, so before any image is drawn.
+if vim.env.ZELLIJ then
+  local zellij_env
+  for _, env in ipairs(Snacks.image.terminal.envs()) do
+    if env.name == 'zellij' then
+      zellij_env = env
+    end
+  end
+  zellij_env.supported = true
+  zellij_env.placeholders = false
+  local PROBE_ID = 'i=31'
+  vim.api.nvim_create_autocmd('TermResponse', {
+    group = vim.api.nvim_create_augroup('snacks_zellij_placeholders', { clear = true }),
+    callback = function(ev)
+      local reply = ev.data.sequence:match('_G' .. PROBE_ID .. ';([^\27]*)')
+      if not reply then
+        return
+      end
+      zellij_env.placeholders = reply == 'OK'
+      Snacks.image.terminal._env = nil
+      return true
+    end,
+  })
+  local function probe()
+    vim.api.nvim_ui_send('\27_G' .. PROBE_ID .. ',a=q,U=1,s=1,v=1,f=24;AAAA\27\\')
+  end
+  if #vim.api.nvim_list_uis() > 0 then
+    probe()
+  else
+    vim.api.nvim_create_autocmd('UIEnter', { once = true, callback = probe })
+  end
+end
 
 -- Top Pickers & Explorer
 vim.keymap.set('n', '<leader><space>', function()
