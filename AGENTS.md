@@ -12,6 +12,12 @@ This is a comprehensive NixOS/Home Manager configuration repository for Guillaum
   input), and say what the patch would be for. Prefer a solution through the program's existing interfaces,
   even a less clean one; I decide whether a patch is worth carrying.
 
+## IMPORTANT: Visual tests of terminal rendering
+
+- Never open a window on my desktop for a test (a `kitty` launched from a tool lands on niri and takes the
+  focus). Run it in `scripts/headless-kitty` instead: `start [WxH] -- <command>`, then `shot <png>`,
+  `resize <WxH>` (to test resizes) and `stop`; drive a zellij inside it with `zellij -s <session> action …`.
+
 ## IMPORTANT: Testing scripts that run under systemd / a daemon
 
 Many things here (the quickshell bar, services) launch scripts from a **systemd unit** or a
@@ -298,7 +304,9 @@ override's `cargoHash`. It patches niri, one patch per feature in `niri/` (hot-c
 barrier, middle click closing a window in the overview, the `WindowPreview` IPC request behind the bar's
 workspace map, app icons and titles on the overview's tiles; a new feature gets its own file) and adds `pkgs.unstable`, whose
 quickshell (the bar's) is patched to take virtual sinks and sources, such as EasyEffects' source, for
-devices (`quickshell/virtual-devices.patch`).
+devices (`quickshell/virtual-devices.patch`), and whose zellij (every consumer's, through `zellij-unwrapped`)
+is patched to draw kitty graphics unicode placeholders (`U=1`, snacks.nvim's inline images) from upstream
+zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a release ships it).
 
 - `wt/`: feature-scoped multi-repo workspaces (see its README). Installed by the `work` group.
 - `omp-panel/`: the floating picker (zellij normal-mode `a`, or niri `Mod+A`/`Mod+BackSpace` in its own
@@ -400,6 +408,55 @@ Standalone Neovim configuration with:
   It adds diffy's `debug_state()` to `:Fixit` snapshots while a diffy session is open, and `:Diffy feedback`
   sends through `:Fixit`. A review submitted to GitHub (`User DiffyReviewSubmitted`) starts the
   `reviews-refresh` user service, so the bar's PR pill and the picker drop it without waiting for the timer.
+- Markdown (`nvim/plugin/markdown.lua`): render-markdown, rendered in every mode, no virtual line ever
+  added or removed by the cursor (`code.border = 'thin'`, no heading borders). `nvim/lua/md_reveal.lua`
+  reveals markup per element, as Typora does: only the inline element under the cursor shows its
+  markers (markdown_inline's highlights query conceals through a `reveal-conceal!` directive that skips
+  it), a line's marker (bullet, checkbox, `##`) only while typing inside it, a code block its fences
+  while the cursor is anywhere in it, inline code's backticks in place of its padding (`inline_pad = 1`)
+  so they shift nothing. Tables are padded grids, wrapped to the window; outside insert mode they stay
+  rendered under the cursor; on a wrapped row (drawn as virtual lines over its concealed line) the row
+  is highlighted with a cursor of its own on the character under nvim's (the terminal cursor is
+  hidden, since nvim draws it on the line above). A click on a wrapped row, which nvim would put on the
+  line after the table, is matched against the screen and lands on the character clicked (a global
+  `<LeftMouse>` mapping, plain click elsewhere). It wraps render-markdown's `Updater:hide` and
+  `display` and its table's `wrapped_row`, and writes its per-buffer config, all internals, so a
+  plugin update can break it.
+  `nvim/lua/md_lists.lua`: Enter and `o` continue a list (open `[ ]` box, next number), Enter on an
+  empty item ends it, `<leader>x` toggles the task box.
+  `<leader>up` opens live-preview.nvim's rendering in the browser.
+  Images and mermaid blocks render in the buffer through snacks.nvim's image module (mmdc from
+  `mermaid-cli`), which `plugin/snacks.lua` tells that zellij draws kitty graphics. Images are inline when
+  the session's zellij answers OK to a kitty query with `U=1` (the patched one, once the session runs on
+  it), else a float shows the image under the cursor. Linear's uploads are downloaded once with
+  `linear auth token` into `~/.cache/nvim/linear-uploads/` (`nvim/lua/linear_uploads.lua`, snacks'
+  `resolve`). A mermaid block shows its diagram in place of its source, cursor in it or not
+  (`nvim/lua/md_diagrams.lua` patches snacks' inline conceal; `<leader>ug` toggles the buffer's
+  diagrams and their source), rendered at 3x with the DPI
+  stamped to match; `plugin/snacks.lua` reaches snacks' private `commands` table for that and fits
+  images to the text width; a snacks update can break both, and it warns when the table moved.
+  `nvim/lua/md_zoom.lua`: `K` or `<leader>v` shows the image or diagram nearest the cursor in a float over the
+  whole editor; `+`/`-` zoom, `hjkl` pan, `0` refits, `o` opens the
+  system viewer. Each view is a crop (cached in `~/.cache/nvim/md_zoom/`) stamped 1 DPI so snacks
+  enlarges it, shown in a new buffer through a new hard link: snacks never reloads a path it showed.
+  `nvim/lua/md_linear.lua`: Linear's `>>> Title` … `>>>` sections render as fold headers, folded at
+  open, `za` on the header toggles them (it wraps the treesitter foldexpr).
+  `nvim/lua/md_nav.lua`: `<leader>so` picks a section (fuzzy on the heading path, previewed in place).
+  `nvim/lua/md_diagrams.lua`: saving `diagrams/<name>.after.json`
+  redraws `<name>.png` with write-spec's `render-projection.sh` (`projections` from `pkgs/projections`),
+  then drops snacks' image cache, keyed by path.
+- Specs (`nvim/lua/spec`): a spec is the description of a Linear issue. `:Spec COD-123` writes it to
+  `~/.local/state/nvim/specs/COD-123.md` (with `.base`, the version pulled) and opens it with its
+  unresolved review threads as diagnostics on the text they quote. `:SpecPush` pushes with
+  `linear issue update --description-file`, unless Linear changed since the pull: then it merges
+  (`git merge-file`, conflict markers if both sides changed the same lines) and asks for another push;
+  after a push the buffer takes Linear's version, which rewrites the markdown it stores (`*` bullets).
+  `:SpecPull` merges Linear's changes and comments in, `:SpecWeb` opens the issue in Linear in the
+  browser. `<leader>fd` / `:Specs` (`spec/picker.lua`) lists the
+  spec folders of every work session (`~/codspeed/sessions/*/specs/<slug>/`, laid out as the omp skill
+  `spec-desk` says) by the title of their `spec.md` front matter, with desk.md's open `## ❓` and `## ⚠️`
+  counts; Enter opens desk.md, Ctrl+E spec.md, Ctrl+O notes.md (zellij takes most Alt keys), all three
+  loaded as buffers. Spec keymaps stay lowercase.
 - `:Fixit [text]` (`nvim/lua/fixit/`): hands what should change to an omp, with a snapshot of the nvim taken
   when it ran (keys typed, cmdline history, messages, windows, config and cwd repo state, `add_context`
   providers under `extra`) written to `~/.local/state/nvim/fixit/`. Without text, a float takes it. The omp
