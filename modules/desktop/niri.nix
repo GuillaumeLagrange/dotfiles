@@ -365,6 +365,7 @@ in
           open-floating true
           // No size: Firefox opens it at the video's aspect ratio, which niri-workspaces keeps.
           default-floating-position x=32 y=32 relative-to="bottom-right"
+          open-focused false
       }
 
       window-rule {
