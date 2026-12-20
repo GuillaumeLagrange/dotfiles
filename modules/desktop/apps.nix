@@ -19,6 +19,30 @@ in
     nixos-icons.enable = true;
   };
 
+  # The rendered markdown pane (pkgs/mdpane, nvim/lua/mdpane) in the desktop's colours and fonts.
+  xdg.configFile."mdpane/theme.css".text =
+    let
+      c = config.lib.stylix.colors.withHashtag;
+      fonts = config.stylix.fonts;
+    in
+    ''
+      :root {
+        --bg: ${c.base00};
+        --fg: ${c.base05};
+        --strong: ${c.base06};
+        --muted: ${c.base04};
+        --surface: ${c.base01};
+        --surface2: ${c.base02};
+        --border: ${c.base02};
+        --accent: ${c.base0D};
+        --link: ${c.base0D};
+        --code: ${c.base09};
+        --cursor: ${c.base0A};
+        --font: "${fonts.sansSerif.name}", sans-serif;
+        --mono: "${fonts.monospace.name}", monospace;
+      }
+    '';
+
   home.packages = with pkgs; [
     calibre
     d-spy
@@ -26,6 +50,8 @@ in
     discord
     gnome-themes-extra
     gnome-tweaks
+    guipane
+    mdpane
     libnotify
     libreoffice
     pavucontrol

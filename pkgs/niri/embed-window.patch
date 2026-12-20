@@ -1,0 +1,1540 @@
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 15668da..c2e0d7e 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -129,6 +129,59 @@ pub enum Request {
+         /// Longest side of the image, in physical pixels.
+         max_size: u32,
+     },
++    /// Show a window inside another window, the way a terminal multiplexer shows a pane.
++    ///
++    /// The window leaves the layout and is drawn over `parent` at `rect`, clipped to it, moving
++    /// and animating with it. It gets the pointer over `rect`, and the keyboard while `parent` is
++    /// focused and it has the focus within `parent` (see `focus`). It closes with `parent`. Send
++    /// again with the same window to move, resize, hide or focus it.
++    EmbedWindow {
++        /// Id of the window to embed, or `None` to embed the next window that `pid` maps.
++        id: Option<u64>,
++        /// Process whose next window to embed, when `id` is `None`.
++        pid: Option<i32>,
++        /// Id of the window to embed into.
++        parent: u64,
++        /// Where, relative to the top-left corner of the parent's geometry.
++        rect: EmbedRect,
++        /// Whether to draw it. A hidden window gets no frame callbacks.
++        visible: bool,
++        /// `Some(true)` gives it the keyboard while `parent` is focused, `Some(false)` gives the
++        /// keyboard back to `parent`, `None` leaves it where it is. Clicking inside `rect` gives it
++        /// the keyboard, clicking outside or hiding it gives the keyboard back.
++        focus: Option<bool>,
++        /// Keys, in the syntax of binds (`Ctrl+B`), that go to `parent` while this window has
++        /// the keyboard, and give the keyboard back to `parent`.
++        #[serde(default)]
++        parent_keys: Vec<String>,
++        /// Never give it the keyboard: clicks only send it pointer input, like a preview.
++        #[serde(default)]
++        no_keyboard: bool,
++    },
++}
++
++/// The state of an embedded window.
++#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct EmbedState {
++    /// Id of the window, `None` while waiting for the window of `pid` to map.
++    pub id: Option<u64>,
++    /// Whether it has the focus within its parent.
++    pub has_keyboard: bool,
++}
++
++/// A rectangle in logical pixels.
++#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct EmbedRect {
++    /// X coordinate of the top-left corner.
++    pub x: f64,
++    /// Y coordinate of the top-left corner.
++    pub y: f64,
++    /// Width.
++    pub width: f64,
++    /// Height.
++    pub height: f64,
+ }
+ 
+ /// Reply from niri to client.
+@@ -177,6 +230,8 @@ pub enum Response {
+     Casts(Vec<Cast>),
+     /// A window preview: a base64-encoded PNG.
+     WindowPreview(String),
++    /// The state of an embedded window.
++    Embedded(EmbedState),
+ }
+ 
+ /// Overview information.
+diff --git a/src/embed.rs b/src/embed.rs
+new file mode 100644
+index 0000000..5a71729
+--- /dev/null
++++ b/src/embed.rs
+@@ -0,0 +1,542 @@
++//! Windows drawn inside other windows, like GUI apps in the panes of a terminal multiplexer.
++//!
++//! An embedded window leaves the layout and lives in its parent's `Mapped::embedded`. The parent
++//! draws it over itself, clipped to its rectangle, so it moves, animates and hides with the
++//! parent. Pointer input over the rectangle and the keyboard (while the parent is focused and the
++//! embedded window has its focus) go to it.
++//!
++//! When its parent goes away (a terminal closing on a multiplexer detach), it is parked: kept
++//! alive, not drawn, until an embed request gives it a new parent.
++
++use niri_config::{Key, Modifiers, Trigger};
++use niri_ipc::{EmbedRect, EmbedState};
++use smithay::input::keyboard::Keysym;
++use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
++use smithay::utils::{Logical, Point, Rectangle, Size};
++use smithay::wayland::compositor::{get_parent, with_states};
++use smithay::wayland::shell::xdg::ToplevelCachedState;
++
++use crate::niri::{KeyboardFocus, State};
++use crate::utils::is_mapped;
++use crate::utils::transaction::Transaction;
++use crate::window::mapped::Embedded;
++use crate::window::{Mapped, Unmapped};
++
++/// What an embed request asks of the window.
++#[derive(Debug, Clone)]
++pub struct Embedding {
++    pub rect: Rectangle<f64, Logical>,
++    pub visible: bool,
++    pub focus: Option<bool>,
++    pub parent_keys: Vec<Key>,
++    pub no_keyboard: bool,
++}
++
++impl Embedding {
++    pub fn new(
++        rect: EmbedRect,
++        visible: bool,
++        focus: Option<bool>,
++        parent_keys: &[String],
++        no_keyboard: bool,
++    ) -> Result<Self, String> {
++        let parent_keys = parent_keys
++            .iter()
++            .map(|key| key.parse().map_err(|e| format!("invalid key {key:?}: {e}")))
++            .collect::<Result<_, _>>()?;
++        Ok(Self {
++            rect: Rectangle::new(
++                Point::from((rect.x, rect.y)),
++                Size::from((rect.width.max(1.), rect.height.max(1.))),
++            ),
++            visible,
++            focus,
++            parent_keys,
++            no_keyboard,
++        })
++    }
++}
++
++/// An embed request waiting for the window of a process to map.
++#[derive(Debug)]
++pub struct PendingEmbed {
++    pub pid: i32,
++    pub parent: u64,
++    pub embedding: Embedding,
++}
++
++/// Whether a key press is `key`. A symbol that Shift produced (`Alt+plus`) matches with or
++/// without Shift written; a key written with its unshifted symbol (`Alt+Shift+Tab`) needs it.
++fn key_matches(key: &Key, modified: Option<Keysym>, raw: &[Keysym], modifiers: Modifiers) -> bool {
++    let Trigger::Keysym(sym) = key.trigger else {
++        return false;
++    };
++    let shift = Modifiers::SHIFT;
++    if key.modifiers.difference(shift) != modifiers.difference(shift) {
++        return false;
++    }
++    let same_shift = key.modifiers.contains(shift) == modifiers.contains(shift);
++    // `raw` only holds symbols that differ from `modified`.
++    let shifted = !raw.is_empty();
++    (modified == Some(sym) && (same_shift || shifted)) || (same_shift && raw.contains(&sym))
++}
++
++impl State {
++    /// Handles `Request::EmbedWindow`.
++    pub fn embed_window(
++        &mut self,
++        id: Option<u64>,
++        pid: Option<i32>,
++        parent: u64,
++        embedding: Embedding,
++    ) -> Result<EmbedState, String> {
++        let parent_window = self
++            .niri
++            .layout
++            .windows()
++            .find(|(_, m)| m.id().get() == parent)
++            .map(|(_, m)| m.window.clone())
++            .ok_or_else(|| format!("no window with id {parent}"))?;
++
++        // A window of `pid` may have mapped before the request came, or be embedded already.
++        let id = id.or_else(|| {
++            let pid = Some(pid?);
++            let of_pid = |m: &Mapped| m.credentials().map(|c| c.pid) == pid;
++            let mut found = self
++                .niri
++                .parked_embeds
++                .iter()
++                .find(|m| of_pid(m))
++                .map(|m| m.id().get());
++            for (_, m) in self.niri.layout.windows() {
++                if found.is_some() {
++                    break;
++                }
++                found = m
++                    .embedded
++                    .iter()
++                    .find(|e| of_pid(&e.mapped))
++                    .map(|e| e.mapped.id().get())
++                    .or_else(|| of_pid(m).then(|| m.id().get()));
++            }
++            found
++        });
++        let Some(id) = id else {
++            let pid = pid.ok_or("either id or pid must be set")?;
++            self.niri.pending_embeds.retain(|p| p.pid != pid);
++            self.niri.pending_embeds.push(PendingEmbed {
++                pid,
++                parent,
++                embedding,
++            });
++            return Ok(EmbedState {
++                id: None,
++                has_keyboard: false,
++            });
++        };
++        if id == parent {
++            return Err(String::from("a window cannot be embedded into itself"));
++        }
++
++        // Already embedded somewhere: stays, or moves to the new parent.
++        let mut moved = None;
++        let mut stays = false;
++        self.niri.layout.with_windows_mut(|mapped, _| {
++            if stays || moved.is_some() {
++                return;
++            }
++            let Some(index) = mapped
++                .embedded
++                .iter()
++                .position(|e| e.mapped.id().get() == id)
++            else {
++                return;
++            };
++            if mapped.window == parent_window {
++                stays = true;
++            } else {
++                moved = Some(mapped.embedded.remove(index).mapped);
++                if mapped.embedded_focus.is_some_and(|f| f.get() == id) {
++                    mapped.embedded_focus = None;
++                }
++            }
++        });
++
++        let parked = self
++            .niri
++            .parked_embeds
++            .iter()
++            .position(|m| m.id().get() == id)
++            .map(|index| self.niri.parked_embeds.remove(index));
++
++        let child = if stays {
++            None
++        } else if let Some(child) = moved.or(parked) {
++            Some(child)
++        } else {
++            let window = self
++                .niri
++                .layout
++                .windows()
++                .find(|(_, m)| m.id().get() == id)
++                .map(|(_, m)| m.window.clone())
++                .ok_or_else(|| format!("no window with id {id}"))?;
++            let removed = self
++                .niri
++                .layout
++                .remove_window(&window, Transaction::new())
++                .ok_or_else(|| format!("window {id} is not in the layout"))?;
++            let mapped = removed.into_window();
++            // The layout pre-commit hook would look for it in the layout.
++            mapped.remove_pre_commit_hook();
++            self.add_default_dmabuf_pre_commit_hook(mapped.toplevel().wl_surface());
++            Some(mapped)
++        };
++
++        let has_keyboard = self.attach_embedded(&parent_window, child, id, embedding);
++        Ok(EmbedState {
++            id: Some(id),
++            has_keyboard,
++        })
++    }
++
++    /// Embeds a window that is mapping, if an embed request waits for its process.
++    ///
++    /// Returns the window back when nothing waits for it.
++    pub fn embed_new_window(&mut self, mapped: Mapped) -> Option<Mapped> {
++        let pid = mapped.credentials().map(|c| c.pid);
++        let Some(index) = self
++            .niri
++            .pending_embeds
++            .iter()
++            .position(|p| Some(p.pid) == pid)
++        else {
++            return Some(mapped);
++        };
++        let pending = self.niri.pending_embeds.remove(index);
++        mapped.remove_pre_commit_hook();
++        self.add_default_dmabuf_pre_commit_hook(mapped.toplevel().wl_surface());
++        let Some(parent) = self
++            .niri
++            .layout
++            .windows()
++            .find(|(_, m)| m.id().get() == pending.parent)
++            .map(|(_, m)| m.window.clone())
++        else {
++            return Some(mapped);
++        };
++        let id = mapped.id().get();
++        self.attach_embedded(&parent, Some(mapped), id, pending.embedding);
++        None
++    }
++
++    /// Applies `embedding` to the embedded window `id` of `parent`, adding `child` first.
++    /// Returns whether it has the keyboard.
++    fn attach_embedded(
++        &mut self,
++        parent: &smithay::desktop::Window,
++        child: Option<Mapped>,
++        id: u64,
++        embedding: Embedding,
++    ) -> bool {
++        let prefer_no_csd = self.niri.config.borrow().prefer_no_csd;
++        let Embedding {
++            rect,
++            visible,
++            focus,
++            parent_keys,
++            no_keyboard,
++        } = embedding;
++        let mut parent_keys = Some(parent_keys);
++        let mut output = None;
++        let mut changed = false;
++        let mut has_keyboard = false;
++        let mut focus_changed = false;
++        let mut child = child;
++        self.niri.layout.with_windows_mut(|mapped, mapped_output| {
++            if &mapped.window != parent {
++                return;
++            }
++            if let Some(child) = child.take() {
++                if let Some(o) = mapped_output {
++                    use crate::layout::LayoutElement as _;
++                    child.output_enter(o);
++                    child.set_preferred_scale_transform(o.current_scale(), o.current_transform());
++                }
++                mapped.embedded.push(Embedded {
++                    mapped: child,
++                    rect,
++                    visible,
++                    parent_keys: Vec::new(),
++                    no_keyboard,
++                });
++                changed = true;
++            }
++            let Some(index) = mapped
++                .embedded
++                .iter()
++                .position(|e| e.mapped.id().get() == id)
++            else {
++                return;
++            };
++            let e = &mut mapped.embedded[index];
++            changed |= e.rect != rect || e.visible != visible;
++            e.rect = rect;
++            e.visible = visible;
++            e.parent_keys = parent_keys.take().unwrap_or_default();
++            e.no_keyboard = no_keyboard;
++
++            let child_id = e.mapped.id();
++            let focused = mapped.embedded_focus == Some(child_id);
++            // A hidden window gives the keyboard back.
++            let focus = visible && !no_keyboard && focus.unwrap_or(focused);
++            if focus != focused {
++                mapped.embedded_focus = if focus { Some(child_id) } else { None };
++                for index in 0..mapped.embedded.len() {
++                    mapped.configure_embedded(index, prefer_no_csd);
++                }
++                changed = true;
++                focus_changed = true;
++            } else {
++                mapped.configure_embedded(index, prefer_no_csd);
++            }
++            has_keyboard = focus;
++            output = mapped_output.cloned();
++        });
++
++        // Keys sent right after the reply go to the new focus.
++        if focus_changed {
++            self.update_keyboard_focus();
++        }
++        if changed {
++            match output {
++                Some(output) => self.niri.queue_redraw(&output),
++                None => self.niri.queue_redraw_all(),
++            }
++        }
++        has_keyboard
++    }
++
++    /// While an embedded window has the keyboard, a key of its parent's gives the keyboard back
++    /// to the parent. Returns whether it did, so that the key goes to the parent.
++    pub fn embedded_key_to_parent(
++        &mut self,
++        modified: Option<Keysym>,
++        raw: &[Keysym],
++        modifiers: Modifiers,
++    ) -> bool {
++        let KeyboardFocus::Layout {
++            surface: Some(surface),
++        } = &self.niri.keyboard_focus
++        else {
++            return false;
++        };
++        let surface = surface.clone();
++        let prefer_no_csd = self.niri.config.borrow().prefer_no_csd;
++        let mut released = false;
++        self.niri.layout.with_windows_mut(|mapped, _| {
++            if released {
++                return;
++            }
++            let Some(index) = mapped.embedded_index(&surface) else {
++                return;
++            };
++            if !mapped.embedded[index]
++                .parent_keys
++                .iter()
++                .any(|key| key_matches(key, modified, raw, modifiers))
++            {
++                return;
++            }
++            mapped.embedded_focus = None;
++            mapped.configure_embedded(index, prefer_no_csd);
++            released = true;
++        });
++        released
++    }
++
++    /// Parks the embedded windows of a window that is leaving the layout.
++    pub fn park_embedded(&mut self, parent: &WlSurface) {
++        if let Some((mapped, _)) = self.niri.layout.find_window_and_output_mut(parent) {
++            mapped.embedded_focus = None;
++            for e in mapped.embedded.drain(..) {
++                self.niri.parked_embeds.push(e.mapped);
++            }
++        }
++    }
++
++    /// Handles a commit to the root surface of an embedded window, or to one of its
++    /// subsurfaces. Returns whether `root` belongs to an embedded window.
++    pub fn embedded_commit(&mut self, root: &WlSurface, is_root_commit: bool) -> bool {
++        if let Some(index) = self
++            .niri
++            .parked_embeds
++            .iter()
++            .position(|m| m.toplevel().wl_surface() == root)
++        {
++            self.niri.parked_embeds[index].window.on_commit();
++            if is_root_commit && !is_mapped(root) {
++                let mapped = self.niri.parked_embeds.remove(index);
++                self.niri
++                    .unmapped_windows
++                    .insert(root.clone(), Unmapped::new(mapped.window.clone()));
++            }
++            return true;
++        }
++
++        let mut found = false;
++        let mut output = None;
++        let mut unmapped = None;
++        self.niri.layout.with_windows_mut(|mapped, mapped_output| {
++            if found {
++                return;
++            }
++            let Some(index) = mapped.embedded_index(root) else {
++                return;
++            };
++            found = true;
++            output = mapped_output.cloned();
++
++            let e = &mut mapped.embedded[index];
++            e.mapped.window.on_commit();
++            if !is_root_commit {
++                return;
++            }
++            if !is_mapped(root) {
++                let e = mapped.embedded.remove(index);
++                if mapped.embedded_focus == Some(e.mapped.id()) {
++                    mapped.embedded_focus = None;
++                }
++                unmapped = Some(e.mapped.window.clone());
++                return;
++            }
++            let serial = with_states(root, |states| {
++                states
++                    .cached_state
++                    .get::<ToplevelCachedState>()
++                    .current()
++                    .last_acked
++                    .as_ref()
++                    .map(|c| c.serial)
++            });
++            if let Some(serial) = serial {
++                use crate::layout::LayoutElement as _;
++                e.mapped.on_commit(serial);
++            }
++        });
++
++        if let Some(window) = unmapped {
++            // Newly unmapped toplevels start the initial commit-configure sequence afresh, as
++            // regular windows. They keep the default pre-commit hook they had while embedded.
++            self.niri
++                .unmapped_windows
++                .insert(root.clone(), Unmapped::new(window));
++        }
++        if found {
++            match output {
++                Some(output) => self.niri.queue_redraw(&output),
++                None => self.niri.queue_redraw_all(),
++            }
++        }
++        found
++    }
++
++    /// Forgets an embedded window whose toplevel got destroyed. Returns whether it was one.
++    pub fn embedded_destroyed(&mut self, surface: &WlSurface) -> bool {
++        let parked = self.niri.parked_embeds.len();
++        self.niri
++            .parked_embeds
++            .retain(|m| m.toplevel().wl_surface() != surface);
++        if self.niri.parked_embeds.len() != parked {
++            return true;
++        }
++
++        let mut found = false;
++        self.niri.layout.with_windows_mut(|mapped, _| {
++            if let Some(index) = mapped.embedded_index(surface) {
++                let e = mapped.embedded.remove(index);
++                if mapped.embedded_focus == Some(e.mapped.id()) {
++                    mapped.embedded_focus = None;
++                }
++                found = true;
++            }
++        });
++        if found {
++            self.niri.queue_redraw_all();
++        }
++        found
++    }
++
++    /// After a click on `window`, gives the keyboard to the embedded window under the pointer,
++    /// or back to `window` itself.
++    pub fn focus_embedded_under(
++        &mut self,
++        window: &smithay::desktop::Window,
++        pos: Point<f64, Logical>,
++    ) {
++        let surface = self.niri.contents_under(pos).surface.map(|(s, _)| s);
++        let root = surface.map(|mut s| {
++            while let Some(parent) = get_parent(&s) {
++                s = parent;
++            }
++            s
++        });
++        let prefer_no_csd = self.niri.config.borrow().prefer_no_csd;
++        self.niri.layout.with_windows_mut(|mapped, _| {
++            if &mapped.window != window || mapped.embedded.is_empty() {
++                return;
++            }
++            let focus = root
++                .as_ref()
++                .and_then(|root| mapped.embedded_index(root))
++                .filter(|index| !mapped.embedded[*index].no_keyboard)
++                .map(|index| mapped.embedded[index].mapped.id());
++            if mapped.embedded_focus != focus {
++                mapped.embedded_focus = focus;
++                for index in 0..mapped.embedded.len() {
++                    mapped.configure_embedded(index, prefer_no_csd);
++                }
++            }
++        });
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn matches(key: &str, modified: Keysym, raw: &[Keysym], modifiers: Modifiers) -> bool {
++        key_matches(&key.parse().unwrap(), Some(modified), raw, modifiers)
++    }
++
++    #[test]
++    fn keys_match_like_zellij_reads_them() {
++        let (alt, shift, ctrl) = (Modifiers::ALT, Modifiers::SHIFT, Modifiers::CTRL);
++        assert!(matches("Ctrl+B", Keysym::b, &[], ctrl));
++        assert!(!matches("Ctrl+B", Keysym::B, &[Keysym::b], ctrl | shift));
++        // Alt and the symbol Shift gives.
++        assert!(matches(
++            "Alt+plus",
++            Keysym::plus,
++            &[Keysym::equal],
++            alt | shift
++        ));
++        assert!(matches("Alt+equal", Keysym::equal, &[], alt));
++        // Written with Shift and the unshifted symbol.
++        assert!(matches(
++            "Alt+Shift+Tab",
++            Keysym::ISO_Left_Tab,
++            &[Keysym::Tab],
++            alt | shift
++        ));
++        assert!(!matches(
++            "Alt+Tab",
++            Keysym::ISO_Left_Tab,
++            &[Keysym::Tab],
++            alt | shift
++        ));
++        // Shift that changes nothing still counts.
++        assert!(!matches("Alt+Left", Keysym::Left, &[], alt | shift));
++        assert!(!matches("Alt+H", Keysym::h, &[], alt | ctrl));
++    }
++}
+diff --git a/src/handlers/compositor.rs b/src/handlers/compositor.rs
+index aba1509..fa5ae6e 100644
+--- a/src/handlers/compositor.rs
++++ b/src/handlers/compositor.rs
+@@ -198,6 +198,10 @@ impl CompositorHandler for State {
+                         let config = self.niri.config.borrow();
+                         Mapped::new(window, rules, hook, &config)
+                     };
++                    // An embed request may wait for this window.
++                    let Some(mapped) = self.embed_new_window(mapped) else {
++                        return;
++                    };
+                     let window = mapped.window.clone();
+ 
+                     let target = if let Some(p) = &parent {
+@@ -294,6 +298,7 @@ impl CompositorHandler for State {
+                         .stop_casts_for_target(CastTarget::Window { id: id.get() });
+ 
+                     self.niri.window_mru_ui.remove_window(id);
++                    self.park_embedded(surface);
+                     self.niri.layout.remove_window(&window, transaction.clone());
+                     self.add_default_dmabuf_pre_commit_hook(surface);
+ 
+@@ -367,6 +372,10 @@ impl CompositorHandler for State {
+                 return;
+             }
+ 
++            if self.embedded_commit(surface, true) {
++                return;
++            }
++
+             // This is a commit of a non-toplevel root.
+ 
+             // This might be a popup.
+@@ -390,6 +399,10 @@ impl CompositorHandler for State {
+             return;
+         }
+ 
++        if self.embedded_commit(&root_surface, false) {
++            return;
++        }
++
+         // This might be a popup unsync subsurface.
+         if let Some(popup) = self.niri.popups.find_popup(&root_surface) {
+             if let Some(output) = self.output_for_popup(&popup) {
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index d553e3b..6b986b6 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -898,6 +898,9 @@ impl XdgShellHandler for State {
+             .find_window_and_output(surface.wl_surface());
+ 
+         let Some((mapped, output)) = win_out else {
++            if self.embedded_destroyed(surface.wl_surface()) {
++                return;
++            }
+             // I have no idea how this can happen, but I saw it happen once, in a weird interaction
+             // involving laptop going to sleep and resuming.
+             error!("toplevel missing from both unmapped_windows and layout");
+@@ -924,6 +927,7 @@ impl XdgShellHandler for State {
+         let was_active = active_window == Some(&window);
+ 
+         self.niri.window_mru_ui.remove_window(id);
++        self.park_embedded(surface.wl_surface());
+         self.niri.layout.remove_window(&window, transaction.clone());
+ 
+         let surface = surface.wl_surface();
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 2b1fc9b..4820f2c 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -776,6 +776,11 @@ impl State {
+                 };
+ 
+                 if res.should_forward() {
++                    if pressed && this.embedded_key_to_parent(modified, raw, modifiers) {
++                        // Send this key to the parent, which has the keyboard back.
++                        this.update_keyboard_focus();
++                    }
++
+                     if pressed && this.handle_focus_on_type_in_overview(modified) {
+                         // Update keyboard focus right away so that input_forward() below
+                         // sends the key to this newly focused surface.
+@@ -3719,6 +3724,7 @@ impl State {
+ 
+                 if !is_overview_open {
+                     self.niri.layout.activate_window(&window);
++                    self.focus_embedded_under(&window, pointer.current_location());
+                 }
+ 
+                 // FIXME: granular.
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index ff86580..62a6024 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -459,6 +459,26 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+             let casts = state.casts.casts.values().cloned().collect();
+             Response::Casts(casts)
+         }
++        Request::EmbedWindow {
++            id,
++            pid,
++            parent,
++            rect,
++            visible,
++            focus,
++            parent_keys,
++            no_keyboard,
++        } => {
++            let embedding =
++                crate::embed::Embedding::new(rect, visible, focus, &parent_keys, no_keyboard)?;
++            let (tx, rx) = async_channel::bounded(1);
++            ctx.event_loop.insert_idle(move |state| {
++                let _ = tx.send_blocking(state.embed_window(id, pid, parent, embedding));
++            });
++            let result = rx.recv().await;
++            let state = result.map_err(|_| String::from("error embedding the window"))??;
++            Response::Embedded(state)
++        }
+         Request::WindowPreview { id, max_size } => {
+             if max_size == 0 {
+                 return Err(String::from("max_size must be positive"));
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 9ea4359..0df13fc 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -44,7 +44,7 @@ use niri_config::{
+ use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
+ use scrolling::{Column, ColumnWidth};
+ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+-use smithay::backend::renderer::element::utils::RescaleRenderElement;
++use smithay::backend::renderer::element::utils::{CropRenderElement, RescaleRenderElement};
+ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+ use smithay::output::{self, Output};
+ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+@@ -113,6 +113,8 @@ pub struct SizeFrac;
+ niri_render_elements! {
+     LayoutElementRenderElement<R> => {
+         Wayland = WaylandSurfaceRenderElement<R>,
++        // An embedded window, clipped to its rectangle.
++        CroppedWayland = CropRenderElement<WaylandSurfaceRenderElement<R>>,
+         SolidColor = SolidColorRenderElement,
+         BackgroundEffect = BackgroundEffectElement,
+     }
+@@ -505,6 +507,12 @@ pub struct RemovedTile<W: LayoutElement> {
+     is_floating: bool,
+ }
+ 
++impl<W: LayoutElement> RemovedTile<W> {
++    pub fn into_window(self) -> W {
++        self.tile.into_window()
++    }
++}
++
+ /// Whether to activate a newly added window.
+ #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+ pub enum ActivateWindow {
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 2ff84fa..4a82883 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -710,6 +710,10 @@ impl<W: LayoutElement> Tile<W> {
+         &self.window
+     }
+ 
++    pub fn into_window(self) -> W {
++        self.window
++    }
++
+     pub fn window_mut(&mut self) -> &mut W {
+         &mut self.window
+     }
+@@ -1235,6 +1239,8 @@ impl<W: LayoutElement> Tile<W> {
+                     // Otherwise, render it normally.
+                     LayoutElementRenderElement::Wayland(elem).into()
+                 }
++                // Embedded windows are already clipped to their rectangles.
++                elem @ LayoutElementRenderElement::CroppedWayland(_) => elem.into(),
+                 LayoutElementRenderElement::SolidColor(elem) => {
+                     // In this branch we're rendering a blocked-out window with a solid
+                     // color. We need to render it with a rounded corner shader even if
+diff --git a/src/lib.rs b/src/lib.rs
+index d516838..a4122ec 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,6 +9,7 @@ pub mod cli;
+ pub mod cursor;
+ #[cfg(feature = "dbus")]
+ pub mod dbus;
++pub mod embed;
+ pub mod frame_clock;
+ pub mod handlers;
+ pub mod input;
+diff --git a/src/niri.rs b/src/niri.rs
+index 5376962..f1477f4 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -266,6 +266,12 @@ pub struct Niri {
+     // Windows which don't have a buffer attached yet.
+     pub unmapped_windows: HashMap<WlSurface, Unmapped>,
+ 
++    /// Embed requests waiting for the window of a process to map.
++    pub pending_embeds: Vec<crate::embed::PendingEmbed>,
++
++    /// Embedded windows whose parent went away, until they get a new one.
++    pub parked_embeds: Vec<Mapped>,
++
+     /// Layer surfaces which don't have a buffer attached yet.
+     pub unmapped_layer_surfaces: HashSet<WlSurface>,
+ 
+@@ -1404,7 +1410,7 @@ impl State {
+                 self.niri
+                     .layout
+                     .focus()
+-                    .map(|win| win.toplevel().wl_surface().clone())
++                    .map(|win| win.keyboard_surface().clone())
+                     .map(|surface| KeyboardFocus::Layout {
+                         surface: Some(surface),
+                     })
+@@ -2977,6 +2983,8 @@ impl Niri {
+             sorted_outputs: Vec::default(),
+             output_state: HashMap::new(),
+             unmapped_windows: HashMap::new(),
++            pending_embeds: Vec::new(),
++            parked_embeds: Vec::new(),
+             unmapped_layer_surfaces: HashSet::new(),
+             mapped_layer_surfaces: HashMap::new(),
+             root_surface: HashMap::new(),
+@@ -4045,14 +4053,9 @@ impl Niri {
+             let window = &mapped.window;
+             let surface_and_pos = if let HitType::Input { win_pos } = hit {
+                 let win_pos_within_output = win_pos;
+-                window
+-                    .surface_under(
+-                        pos_within_output - win_pos_within_output,
+-                        WindowSurfaceType::ALL,
+-                    )
+-                    .map(|(s, pos_within_window)| {
+-                        (s, pos_within_window.to_f64() + win_pos_within_output)
+-                    })
++                mapped
++                    .surface_under(pos_within_output - win_pos_within_output)
++                    .map(|(s, pos_within_window)| (s, pos_within_window + win_pos_within_output))
+             } else {
+                 None
+             };
+@@ -5727,65 +5730,67 @@ impl Niri {
+         // not in a unified way with the pointer surfaces, which makes the logic elsewhere simpler.
+ 
+         for mapped in self.layout.windows_for_output_mut(output) {
+-            let win = &mapped.window;
+             let offscreen_data = mapped.offscreen_data();
+             let mut found_visible = false;
+ 
+-            win.with_surfaces(|surface, states| {
+-                let primary_scanout_output = states
+-                    .data_map
+-                    .get_or_insert_threadsafe(Mutex::<PrimaryScanoutOutput>::default);
+-                let mut primary_scanout_output = primary_scanout_output.lock().unwrap();
++            // Embedded windows are drawn as part of this window, offscreen included.
++            for win in mapped.windows_with_embedded() {
++                win.with_surfaces(|surface, states| {
++                    let primary_scanout_output = states
++                        .data_map
++                        .get_or_insert_threadsafe(Mutex::<PrimaryScanoutOutput>::default);
++                    let mut primary_scanout_output = primary_scanout_output.lock().unwrap();
+ 
+-                let mut id = Id::from_wayland_resource(surface);
++                    let mut id = Id::from_wayland_resource(surface);
+ 
+-                if let Some(data) = &*offscreen_data {
+-                    // We have offscreen data; it's likely that all surfaces are on it.
+-                    if data.states.element_was_presented(id.clone()) {
+-                        // If the surface was presented to the offscreen, use the offscreen's id.
+-                        id = data.id.clone();
++                    if let Some(data) = &*offscreen_data {
++                        // We have offscreen data; it's likely that all surfaces are on it.
++                        if data.states.element_was_presented(id.clone()) {
++                            // If the surface was presented to the offscreen, use the offscreen's id.
++                            id = data.id.clone();
++                        }
++
++                        // If we the surface wasn't presented to the offscreen it can mean:
++                        //
++                        // - The surface was invisible. For example, it's obscured by another surface on
++                        //   the offscreen, or simply isn't mapped.
++                        // - The surface is rendered separately from the offscreen, for example: popups
++                        //   during the window resize animation.
++                        //
++                        // In both of these cases, using the original surface element id and the
++                        // original states is the correct thing to do. We may find the surface in the
++                        // original states (in the second case). Either way, we definitely know it is
++                        // *not* in the offscreen, and we won't miss it.
++                        //
++                        // There's one edge case: if the surface is both in the offscreen and separate,
++                        // and the offscreen itself is invisible, while the separate surface is
++                        // visible. In this case we'll currently mark the surface as invisible. We
++                        // don't really use offscreens like that however, and if we start, it's easy
++                        // enough to fix (need an extra check).
+                     }
+ 
+-                    // If we the surface wasn't presented to the offscreen it can mean:
+-                    //
+-                    // - The surface was invisible. For example, it's obscured by another surface on
+-                    //   the offscreen, or simply isn't mapped.
+-                    // - The surface is rendered separately from the offscreen, for example: popups
+-                    //   during the window resize animation.
++                    // Clear the output if the surface wasn't presented.
+                     //
+-                    // In both of these cases, using the original surface element id and the
+-                    // original states is the correct thing to do. We may find the surface in the
+-                    // original states (in the second case). Either way, we definitely know it is
+-                    // *not* in the offscreen, and we won't miss it.
++                    // update_from_render_element_states() only clears if the output matches the
++                    // previous scanout output, but here we know that the surface is on the current
++                    // output, and can clear unconditionally.
+                     //
+-                    // There's one edge case: if the surface is both in the offscreen and separate,
+-                    // and the offscreen itself is invisible, while the separate surface is
+-                    // visible. In this case we'll currently mark the surface as invisible. We
+-                    // don't really use offscreens like that however, and if we start, it's easy
+-                    // enough to fix (need an extra check).
+-                }
+-
+-                // Clear the output if the surface wasn't presented.
+-                //
+-                // update_from_render_element_states() only clears if the output matches the
+-                // previous scanout output, but here we know that the surface is on the current
+-                // output, and can clear unconditionally.
+-                //
+-                // This helps with suspended state tracking (where no output means not drawn).
+-                if !render_element_states.element_was_presented(id.clone()) {
+-                    *primary_scanout_output = PrimaryScanoutOutput::default();
+-                    return;
+-                }
+-                found_visible = true;
++                    // This helps with suspended state tracking (where no output means not drawn).
++                    if !render_element_states.element_was_presented(id.clone()) {
++                        *primary_scanout_output = PrimaryScanoutOutput::default();
++                        return;
++                    }
++                    found_visible = true;
+ 
+-                primary_scanout_output.update_from_render_element_states(
+-                    id,
+-                    output,
+-                    None,
+-                    render_element_states,
+-                    |_, _, output, _| output,
+-                );
+-            });
++                    primary_scanout_output.update_from_render_element_states(
++                        id,
++                        output,
++                        None,
++                        render_element_states,
++                        |_, _, output, _| output,
++                    );
++                });
++            }
+ 
+             drop(offscreen_data);
+ 
+@@ -5913,8 +5918,12 @@ impl Niri {
+         // We can unconditionally send the current output's feedback to regular and layer-shell
+         // surfaces, as they can only be displayed on a single output at a time. Even if a surface
+         // is currently invisible, this is the DMABUF feedback that it should know about.
+-        for mapped in self.layout.windows_for_output(output) {
+-            mapped.window.send_dmabuf_feedback(
++        for win in self
++            .layout
++            .windows_for_output(output)
++            .flat_map(|m| m.windows_with_embedded())
++        {
++            win.send_dmabuf_feedback(
+                 output,
+                 |_, _| Some(output.clone()),
+                 |surface, _| {
+@@ -6225,8 +6234,12 @@ impl Niri {
+             );
+         }
+ 
+-        for mapped in self.layout.windows_for_output(output) {
+-            mapped.window.take_presentation_feedback(
++        for win in self
++            .layout
++            .windows_for_output(output)
++            .flat_map(|m| m.windows_with_embedded())
++        {
++            win.take_presentation_feedback(
+                 &mut feedback,
+                 surface_primary_scanout_output,
+                 |surface, _| {
+diff --git a/src/tests/embed.rs b/src/tests/embed.rs
+new file mode 100644
+index 0000000..8facba9
+--- /dev/null
++++ b/src/tests/embed.rs
+@@ -0,0 +1,227 @@
++use insta::assert_snapshot;
++use niri_ipc::EmbedRect;
++
++use niri_config::Modifiers;
++use smithay::input::keyboard::Keysym;
++
++use crate::embed::Embedding;
++use smithay::reexports::wayland_server::Resource as _;
++use wayland_client::protocol::wl_surface::WlSurface;
++use wayland_client::Proxy as _;
++
++use super::client::ClientId;
++use super::*;
++
++fn map(f: &mut Fixture, id: ClientId) -> WlSurface {
++    let window = f.client(id).create_window();
++    let surface = window.surface.clone();
++    window.commit();
++    f.roundtrip(id);
++    let window = f.client(id).window(&surface);
++    window.attach_new_buffer();
++    window.ack_last_and_commit();
++    f.double_roundtrip(id);
++    // Only the configures from embedding matter to the tests.
++    let _ = f.client(id).window(&surface).format_recent_configures();
++    surface
++}
++
++/// Ids of the layout windows, in the order their surfaces are given.
++fn ids(f: &mut Fixture, surfaces: &[&WlSurface]) -> Vec<u64> {
++    surfaces
++        .iter()
++        .map(|surface| {
++            f.niri()
++                .layout
++                .windows()
++                .find(|(_, m)| {
++                    m.toplevel().wl_surface().id().protocol_id() == surface.id().protocol_id()
++                })
++                .map(|(_, m)| m.id().get())
++                .unwrap()
++        })
++        .collect()
++}
++
++const RECT: EmbedRect = EmbedRect {
++    x: 100.,
++    y: 50.,
++    width: 400.,
++    height: 300.,
++};
++
++fn embedding(visible: bool, focus: Option<bool>) -> Embedding {
++    Embedding::new(
++        RECT,
++        visible,
++        focus,
++        &[String::from("Alt+H"), String::from("Ctrl+B")],
++        false,
++    )
++    .unwrap()
++}
++
++#[test]
++fn embedded_window_leaves_the_layout_and_gets_its_rectangle() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++
++    f.niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding(true, Some(true)))
++        .unwrap();
++    f.double_roundtrip(id);
++
++    let niri = f.niri();
++    assert_eq!(niri.layout.windows().count(), 1);
++    let (_, mapped) = niri.layout.windows().next().unwrap();
++    assert_eq!(mapped.embedded.len(), 1);
++    assert_eq!(
++        mapped.keyboard_surface(),
++        mapped.embedded[0].mapped.toplevel().wl_surface()
++    );
++
++    let window = f.client(id).window(&child);
++    assert_snapshot!(
++        window.format_recent_configures(),
++        @"size: 400 × 300, bounds: 400 × 300, states: [Activated, TiledLeft, TiledRight, TiledTop, TiledBottom]"
++    );
++}
++
++#[test]
++fn embedded_window_unmapping_becomes_a_regular_window_again() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++    f.niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding(true, None))
++        .unwrap();
++    f.double_roundtrip(id);
++
++    let window = f.client(id).window(&child);
++    window.attach_null();
++    window.commit();
++    f.double_roundtrip(id);
++
++    let niri = f.niri();
++    let (_, mapped) = niri.layout.windows().next().unwrap();
++    assert!(mapped.embedded.is_empty());
++    assert_eq!(niri.unmapped_windows.len(), 1);
++}
++
++#[test]
++fn embedded_window_is_parked_when_its_parent_closes() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++    f.niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding(true, None))
++        .unwrap();
++    f.double_roundtrip(id);
++
++    let window = f.client(id).window(&parent);
++    window.attach_null();
++    window.commit();
++    f.double_roundtrip(id);
++    assert_eq!(f.niri().parked_embeds.len(), 1);
++
++    // A new parent takes it back.
++    let parent = map(&mut f, id);
++    let [parent_id] = ids(&mut f, &[&parent])[..] else {
++        unreachable!()
++    };
++    f.niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding(true, None))
++        .unwrap();
++    let niri = f.niri();
++    assert!(niri.parked_embeds.is_empty());
++    let (_, mapped) = niri.layout.windows().next().unwrap();
++    assert_eq!(mapped.embedded.len(), 1);
++}
++
++#[test]
++fn hidden_embedded_window_gives_the_keyboard_back_and_does_not_take_it_when_shown() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++    let embed = |f: &mut Fixture, visible, focus| {
++        f.niri_state()
++            .embed_window(Some(child_id), None, parent_id, embedding(visible, focus))
++            .unwrap()
++            .has_keyboard
++    };
++
++    assert!(embed(&mut f, true, Some(true)));
++    // Moving or resizing leaves the keyboard where it is.
++    assert!(embed(&mut f, true, None));
++    assert!(!embed(&mut f, false, None));
++    assert!(!embed(&mut f, true, None));
++    assert!(embed(&mut f, true, Some(true)));
++    assert!(!embed(&mut f, true, Some(false)));
++}
++
++#[test]
++fn a_parent_key_gives_the_keyboard_back_to_the_parent() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++    f.niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding(true, Some(true)))
++        .unwrap();
++    f.niri_state().update_keyboard_focus();
++
++    let state = f.niri_state();
++    assert!(!state.embedded_key_to_parent(Some(Keysym::h), &[], Modifiers::empty()));
++    assert!(!state.embedded_key_to_parent(
++        Some(Keysym::H),
++        &[Keysym::h],
++        Modifiers::ALT | Modifiers::SHIFT
++    ));
++    assert!(state.embedded_key_to_parent(Some(Keysym::h), &[], Modifiers::ALT));
++    state.update_keyboard_focus();
++    let (_, mapped) = state.niri.layout.windows().next().unwrap();
++    assert_eq!(mapped.keyboard_surface(), mapped.toplevel().wl_surface());
++}
++
++#[test]
++fn a_window_without_keyboard_never_gets_it() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++    let parent = map(&mut f, id);
++    let child = map(&mut f, id);
++    let [parent_id, child_id] = ids(&mut f, &[&parent, &child])[..] else {
++        unreachable!()
++    };
++    let embedding = Embedding::new(RECT, true, Some(true), &[], true).unwrap();
++    let state = f
++        .niri_state()
++        .embed_window(Some(child_id), None, parent_id, embedding)
++        .unwrap();
++    assert!(!state.has_keyboard);
++}
+diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index 3d725bc..41d2d25 100644
+--- a/src/tests/mod.rs
++++ b/src/tests/mod.rs
+@@ -7,6 +7,7 @@ mod test_input_backend;
+ 
+ mod animations;
+ mod binds;
++mod embed;
+ mod floating;
+ mod fullscreen;
+ mod layer_shell;
+diff --git a/src/ui/mru.rs b/src/ui/mru.rs
+index 6650388..7cb5226 100644
+--- a/src/ui/mru.rs
++++ b/src/ui/mru.rs
+@@ -392,6 +392,9 @@ impl Thumbnail {
+                 let elem = LayoutElementRenderElement::Wayland(elem);
+                 ThumbnailRenderElement::LayoutElement(elem)
+             }
++            elem @ LayoutElementRenderElement::CroppedWayland(_) => {
++                ThumbnailRenderElement::LayoutElement(elem)
++            }
+             LayoutElementRenderElement::SolidColor(elem) => {
+                 // In this branch we're rendering a blocked-out window with a solid
+                 // color. We need to render it with a rounded corner shader even if
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index 3d9d36a..89300cd 100644
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -5,11 +5,12 @@ use calloop::timer::Timer;
+ use calloop::{LoopHandle, RegistrationToken};
+ use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
+ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
++use smithay::backend::renderer::element::utils::CropRenderElement;
+ use smithay::backend::renderer::element::Kind;
+ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::desktop::space::SpaceElement as _;
+ use smithay::desktop::utils::surface_primary_scanout_output;
+-use smithay::desktop::{PopupKind, PopupManager, Window};
++use smithay::desktop::{PopupKind, PopupManager, Window, WindowSurfaceType};
+ use smithay::output::{self, Output};
+ use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
+ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+@@ -202,6 +203,24 @@ pub struct Mapped {
+ 
+     /// Suspended XDG toplevel state machine.
+     suspend: Suspend,
++
++    /// Windows drawn inside this one, like GUI apps in terminal panes.
++    pub embedded: Vec<Embedded>,
++
++    /// The embedded window that has the keyboard when this window is focused.
++    pub embedded_focus: Option<MappedId>,
++}
++
++/// A window drawn inside another one instead of in the layout.
++#[derive(Debug)]
++pub struct Embedded {
++    pub mapped: Mapped,
++    /// Where, relative to the parent's geometry.
++    pub rect: Rectangle<f64, Logical>,
++    pub visible: bool,
++    /// Keys that go to the parent while this window has the keyboard.
++    pub parent_keys: Vec<niri_config::Key>,
++    pub no_keyboard: bool,
+ }
+ 
+ niri_render_elements! {
+@@ -333,6 +352,8 @@ impl Mapped {
+             uncommitted_maximized: Vec::new(),
+             focus_timestamp: None,
+             suspend: Suspend::default(),
++            embedded: Vec::new(),
++            embedded_focus: None,
+         };
+ 
+         rv.is_maximized = rv.sizing_mode().is_maximized();
+@@ -341,6 +362,105 @@ impl Mapped {
+         rv
+     }
+ 
++    /// This window, then its visible embedded windows.
++    pub fn windows_with_embedded(&self) -> impl Iterator<Item = &Window> {
++        std::iter::once(&self.window).chain(
++            self.embedded
++                .iter()
++                .filter(|e| e.visible)
++                .map(|e| &e.mapped.window),
++        )
++    }
++
++    /// Location of an embedded window's buffer relative to this window's buffer.
++    fn embedded_buf_loc(&self, e: &Embedded) -> Point<f64, Logical> {
++        self.window.geometry().loc.to_f64() + e.rect.loc - e.mapped.window.geometry().loc.to_f64()
++    }
++
++    /// The surface under a point relative to this window's buffer, and that surface's location,
++    /// looking at the embedded windows first.
++    pub fn surface_under(
++        &self,
++        point: Point<f64, Logical>,
++    ) -> Option<(WlSurface, Point<f64, Logical>)> {
++        for e in self.embedded.iter().filter(|e| e.visible) {
++            let loc = self.embedded_buf_loc(e);
++            let rect = Rectangle::new(
++                self.window.geometry().loc.to_f64() + e.rect.loc,
++                e.rect.size,
++            );
++            let inside = rect.contains(point);
++            // Popups of the embedded window may reach outside its rectangle.
++            let surface_type = if inside {
++                WindowSurfaceType::ALL
++            } else {
++                WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE
++            };
++            if let Some((surface, pos)) = e.mapped.window.surface_under(point - loc, surface_type) {
++                return Some((surface, pos.to_f64() + loc));
++            }
++            if inside {
++                return None;
++            }
++        }
++        self.window
++            .surface_under(point, WindowSurfaceType::ALL)
++            .map(|(surface, pos)| (surface, pos.to_f64()))
++    }
++
++    /// The surface that gets the keyboard when this window is focused.
++    pub fn keyboard_surface(&self) -> &WlSurface {
++        self.embedded_focus
++            .and_then(|id| {
++                self.embedded
++                    .iter()
++                    .find(|e| e.visible && e.mapped.id() == id)
++            })
++            .map_or(self.toplevel().wl_surface(), |e| {
++                e.mapped.toplevel().wl_surface()
++            })
++    }
++
++    /// Removes the pre-commit hook of mapped layout windows, which looks for the window in the
++    /// layout. Embedded windows use the default one instead.
++    pub fn remove_pre_commit_hook(&self) {
++        remove_pre_commit_hook(self.toplevel().wl_surface(), &self.pre_commit_hook);
++    }
++
++    /// Finds the embedded window whose toplevel is `surface`.
++    pub fn embedded_index(&self, surface: &WlSurface) -> Option<usize> {
++        self.embedded
++            .iter()
++            .position(|e| e.mapped.toplevel().wl_surface() == surface)
++    }
++
++    /// Sends an embedded window the size of its rectangle and whether it has the keyboard.
++    pub fn configure_embedded(&mut self, index: usize, prefer_no_csd: bool) {
++        let focused = self.embedded_focus == Some(self.embedded[index].mapped.id());
++        let e = &mut self.embedded[index];
++        let size = Size::from((
++            e.rect.size.w.round().max(1.) as i32,
++            e.rect.size.h.round().max(1.) as i32,
++        ));
++        e.mapped.request_size(size, SizingMode::Normal, false, None);
++        e.mapped.set_activated(focused && e.visible);
++        e.mapped.toplevel().with_pending_state(|state| {
++            state.bounds = Some(size);
++            for tiled in [
++                xdg_toplevel::State::TiledLeft,
++                xdg_toplevel::State::TiledRight,
++                xdg_toplevel::State::TiledTop,
++                xdg_toplevel::State::TiledBottom,
++            ] {
++                state.states.set(tiled);
++            }
++            if prefer_no_csd {
++                state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
++            }
++        });
++        e.mapped.send_pending_configure();
++    }
++
+     pub fn toplevel(&self) -> &ToplevelSurface {
+         self.window.toplevel().expect("no X11 support")
+     }
+@@ -591,6 +711,14 @@ impl Mapped {
+         T: Into<Duration>,
+         F: FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+     {
++        let time: Duration = time.into();
++        for e in &mut self.embedded {
++            if e.visible {
++                e.mapped
++                    .send_frame(output, time, throttle, primary_scan_out_output);
++            }
++        }
++
+         let needs_frame_callback = self.needs_frame_callback;
+         self.needs_frame_callback = false;
+ 
+@@ -719,6 +847,10 @@ impl Mapped {
+ impl Drop for Mapped {
+     fn drop(&mut self) {
+         remove_pre_commit_hook(self.toplevel().wl_surface(), &self.pre_commit_hook);
++        // Embedded windows that were not parked go with the window they are in.
++        for e in &self.embedded {
++            e.mapped.toplevel().send_close();
++        }
+     }
+ }
+ 
+@@ -748,7 +880,7 @@ impl LayoutElement for Mapped {
+ 
+     fn render_normal<R: NiriRenderer>(
+         &self,
+-        ctx: RenderCtx<R>,
++        mut ctx: RenderCtx<R>,
+         location: Point<f64, Logical>,
+         scale: Scale<f64>,
+         alpha: f32,
+@@ -758,6 +890,21 @@ impl LayoutElement for Mapped {
+             return;
+         }
+ 
++        // Embedded windows go on top, clipped to their rectangles.
++        for e in self.embedded.iter().filter(|e| e.visible) {
++            let rect = Rectangle::new(location + e.rect.loc, e.rect.size);
++            let crop = rect.to_physical_precise_round(scale);
++            e.mapped
++                .render_normal(ctx.r(), rect.loc, scale, alpha, &mut |elem| match elem {
++                    LayoutElementRenderElement::Wayland(elem) => {
++                        if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
++                            push(elem.into());
++                        }
++                    }
++                    elem => push(elem),
++                });
++        }
++
+         if ctx.target.should_block_out(self.rules.block_out_from) {
+             let mut buffer = self.block_out_buffer.borrow_mut();
+             buffer.resize(self.window.geometry().size.to_f64());
+@@ -793,6 +940,17 @@ impl LayoutElement for Mapped {
+             return;
+         }
+ 
++        for e in self.embedded.iter().filter(|e| e.visible) {
++            e.mapped.render_popups(
++                ctx.r(),
++                location + e.rect.loc,
++                scale,
++                alpha,
++                xray_pos.offset(e.rect.loc),
++                push,
++            );
++        }
++
+         let surface = self.toplevel().wl_surface();
+         for (popup, offset) in PopupManager::popups_for_surface(surface) {
+             let popup_rules = match popup {
+@@ -1031,9 +1189,11 @@ impl LayoutElement for Mapped {
+     }
+ 
+     fn set_preferred_scale_transform(&self, scale: output::Scale, transform: Transform) {
+-        self.window.with_surfaces(|surface, data| {
+-            send_scale_transform(surface, data, scale, transform);
+-        });
++        for window in self.windows_with_embedded() {
++            window.with_surfaces(|surface, data| {
++                send_scale_transform(surface, data, scale, transform);
++            });
++        }
+     }
+ 
+     fn has_ssd(&self) -> bool {
+@@ -1058,11 +1218,16 @@ impl LayoutElement for Mapped {
+ 
+     fn output_enter(&self, output: &Output) {
+         let overlap = Rectangle::from_size(Size::from((i32::MAX, i32::MAX)));
+-        self.window.output_enter(output, overlap)
++        for window in self.windows_with_embedded() {
++            window.output_enter(output, overlap);
++        }
+     }
+ 
+     fn output_leave(&self, output: &Output) {
+-        self.window.output_leave(output)
++        self.window.output_leave(output);
++        for e in &self.embedded {
++            e.mapped.window.output_leave(output);
++        }
+     }
+ 
+     fn set_offscreen_data(&self, data: Option<OffscreenData>) {

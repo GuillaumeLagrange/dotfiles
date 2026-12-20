@@ -1,6 +1,6 @@
 -- Specs are the descriptions of Linear issues. `:Spec COD-123` pulls one into a markdown file,
--- with the review comments as diagnostics on the text they quote; `:SpecPush` sends it back,
--- merging what others changed in Linear meanwhile.
+-- with the rendered pane next to it and the review comments as diagnostics on the text they
+-- quote; `:SpecPush` sends it back, merging what others changed in Linear meanwhile.
 
 local M = {}
 
@@ -63,7 +63,7 @@ local function locate(buf_lines, quote)
   return 0, 0, 0
 end
 
--- Unresolved review threads, as diagnostics on the text they quote.
+-- Unresolved review threads, as diagnostics on the text they quote and cards in the pane.
 local function show_comments(buf, issue)
   local threads, replies = {}, {}
   local function value(v)
@@ -81,7 +81,7 @@ local function show_comments(buf, issue)
     end
   end
   local buf_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local diagnostics = {}
+  local diagnostics, cards = {}, {}
   for _, c in ipairs(threads) do
     local thread = { c }
     vim.list_extend(thread, replies[c.id] or {})
@@ -102,12 +102,37 @@ local function show_comments(buf, issue)
       source = 'linear',
       message = table.concat(text, '\n\n'),
     })
+    table.insert(cards, { line = lnum, quote = c.quotedText, thread = text, url = c.url })
   end
   vim.diagnostic.set(ns, buf, diagnostics)
+  vim.b[buf].mdpane_comments = cards
+end
+
+-- Linear's uploads need the API key; the pane fetches them through nvim.
+local function authorize_uploads()
+  local mdpane = require('mdpane')
+  if mdpane.headers['uploads.linear.app'] then
+    return
+  end
+  local ok, token = pcall(linear, { 'auth', 'token' })
+  if ok then
+    mdpane.headers['uploads.linear.app'] = 'Authorization: ' .. vim.trim(token)
+  end
 end
 
 local function attach(buf, issue)
+  authorize_uploads()
   vim.b[buf].spec = { id = issue.identifier, url = issue.url }
+  vim.b[buf].mdpane_heading = { title = issue.title, id = issue.identifier, state = issue.state and issue.state.name }
+  -- The sections every spec has (write-spec's references/spec.md).
+  vim.b[buf].mdpane_sections = {
+    'Motivation',
+    'Out of scope',
+    'Solution',
+    'Detailed design',
+    'Compatibility and security',
+    'Risks and mitigations',
+  }
   show_comments(buf, issue)
 end
 
@@ -130,6 +155,10 @@ function M.open(id)
   end
   vim.cmd.edit(vim.fn.fnameescape(path))
   attach(vim.api.nvim_get_current_buf(), issue)
+  local mdpane = require('mdpane')
+  if vim.env.ZELLIJ and not mdpane.is_open() then
+    mdpane.open()
+  end
 end
 
 -- Three-way merge of Linear's changes into the buffer. Returns whether it had conflicts.
@@ -213,13 +242,13 @@ function M.pull()
   attach(buf, issue)
 end
 
--- The issue in Linear's own editor: its WYSIWYG and the review threads in place.
+-- The issue in Linear's own editor, in a pane: its WYSIWYG and the review threads in place.
 function M.web()
   local spec = vim.b.spec
   if not spec then
     return vim.notify('spec: not a spec buffer', vim.log.levels.ERROR)
   end
-  vim.ui.open(spec.url)
+  vim.system({ 'zellij', 'run', '--direction', 'right', '--name', spec.id, '--close-on-exit', '--', 'guipane', 'mdpane', spec.url })
 end
 
 function M.setup()
@@ -229,7 +258,7 @@ function M.setup()
   end, { nargs = 1, desc = 'Edit the spec of a Linear issue' })
   vim.api.nvim_create_user_command('SpecPush', M.push, { desc = 'Send the spec to Linear' })
   vim.api.nvim_create_user_command('SpecPull', M.pull, { desc = 'Pull the spec and its comments from Linear' })
-  vim.api.nvim_create_user_command('SpecWeb', M.web, { desc = "Open the spec's issue in Linear" })
+  vim.api.nvim_create_user_command('SpecWeb', M.web, { desc = "Open the spec's issue in Linear, in a pane" })
   vim.api.nvim_create_user_command('Specs', require('spec.picker').pick, { desc = 'Open a spec' })
   vim.keymap.set('n', '<leader>fd', require('spec.picker').pick, { desc = 'Find spec desks' })
 end

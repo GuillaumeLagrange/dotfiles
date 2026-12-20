@@ -73,3 +73,13 @@ repos:
         name: zellij-sessions (cargo fmt, clippy)
         entry: bash -c 'cd "$0" && cargo fmt && cargo clippy --quiet --all-targets -- -D warnings' pkgs/zellij-sessions
         files: ^pkgs/zellij-sessions/
+      - <<: *rust
+        id: rust-guipane
+        name: guipane (cargo fmt, clippy)
+        entry: bash -c 'cd "$0" && cargo fmt && cargo clippy --quiet --all-targets -- -D warnings' pkgs/guipane
+        files: ^pkgs/guipane/
+      - <<: *rust
+        id: rust-mdpane
+        name: mdpane (cargo fmt, clippy)
+        entry: bash -c 'cd "$0" && cargo fmt && cargo clippy --quiet --all-targets -- -D warnings' pkgs/mdpane
+        files: ^pkgs/mdpane/

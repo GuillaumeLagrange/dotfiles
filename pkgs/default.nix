@@ -61,12 +61,15 @@
           ./niri/overview-middle-click-close.patch # middle click closes a window in the overview
           ./niri/window-preview.patch # `WindowPreview` IPC request, for the bar's workspace map
           ./niri/overview-labels.patch # app icon and title on each tile in the overview
+          ./niri/embed-window.patch # `EmbedWindow` IPC request: GUI apps drawn in terminal panes (guipane)
         ];
       });
 
       # Rust CLIs nixpkgs lacks. `just bump` moves them to their latest release.
       cargoTools.linear = final.callPackage ./cargo-tools/linear.nix { };
 
+      guipane = final.callPackage ./guipane/package.nix (rust // { zellij = final.unstable.zellij; });
+      mdpane = final.callPackage ./mdpane/package.nix rust;
       launcher = final.callPackage ./launcher/package.nix (rust // { zellij = final.unstable.zellij; });
       mux-name = final.callPackage ./mux-name/package.nix { };
       niri-displays = final.callPackage ./niri-displays/package.nix { };
@@ -100,7 +103,9 @@
 
       packages = {
         inherit (pkgs)
+          guipane
           launcher
+          mdpane
           mux-name
           niri-displays
           niri-state
