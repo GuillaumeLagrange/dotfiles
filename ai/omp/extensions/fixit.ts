@@ -1,7 +1,7 @@
 // Names an omp started by the `omp-fixit` CLI (modules/shell/omp-fixit.sh) after what it works
 // on. OMP_FIXIT holds the task's name: the session is titled with it from the start, and the
 // `fixit_title` tool appends a short summary once the agent knows what the task is about, to the
-// session title (what omp-panel shows) and to the zellij tab.
+// session title (what omp-panel shows) and to the tab.
 //
 // Fixit omps sharing a repo take turns: a tool only runs while its omp holds the repo's lock, an
 // flock held by a child process from the first tool call of a turn until the turn ends (or omp
@@ -43,6 +43,10 @@ type Pi = {
 const run = promisify(execFile);
 
 async function renameTab(name: string): Promise<void> {
+	if (process.env.TERN_PANE && !process.env.ZELLIJ) {
+		await run("tern", ["rename", process.env.TERN_PANE, name]);
+		return;
+	}
 	const pane = Number.parseInt(process.env.ZELLIJ_PANE_ID ?? "", 10);
 	if (!process.env.ZELLIJ_SESSION_NAME || !Number.isFinite(pane)) return;
 	const panes: { id: number; is_plugin: boolean; tab_id: number }[] = JSON.parse(
@@ -243,7 +247,7 @@ export default function fixit(pi: Pi) {
 			try {
 				await renameTab(short);
 			} catch (err) {
-				return text(`Session named; zellij tab not renamed: ${err}`);
+				return text(`Session named; tab not renamed: ${err}`);
 			}
 			return text(`Session named \`${base}: ${short}\`.`);
 		},

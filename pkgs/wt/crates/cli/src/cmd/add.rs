@@ -3,6 +3,7 @@ use anyhow::Result;
 use wt_core::config::Config;
 use wt_core::registry::Registry;
 use wt_core::session::RepoState;
+use wt_core::tern::{self, Tern};
 use wt_core::{mirror, workspace, zellij};
 
 use crate::cmd;
@@ -27,6 +28,15 @@ pub fn run(cfg: &Config, repo: &str, session_id: Option<&str>) -> Result<()> {
     })?;
 
     println!("{repo} joined {}", session.id);
+
+    if let Some(tern) = Tern::configured() {
+        if tern.is_live(&session.id) {
+            if let Err(err) = tern::open_tab(&tern, &session, repo) {
+                eprintln!("wt: {err:#}");
+            }
+        }
+        return Ok(());
+    }
 
     // Best effort, and only for a session a client is on: a tab added to a
     // client-less server comes up with no pane in it (see `zellij::has_client`),

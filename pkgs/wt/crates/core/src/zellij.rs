@@ -335,7 +335,7 @@ pub fn tab_name(path: &Path, repo: &str) -> String {
 
 /// Where a repo sorts among the tabs: the configured `repos` order, then the
 /// unlisted ones by name.
-fn rank<'a>(order: &[String], repo: &'a str) -> (usize, &'a str) {
+pub(crate) fn rank<'a>(order: &[String], repo: &'a str) -> (usize, &'a str) {
     let index = order.iter().position(|r| r == repo);
     (index.unwrap_or(order.len()), repo)
 }

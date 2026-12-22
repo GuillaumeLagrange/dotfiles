@@ -10,6 +10,7 @@
     imports = with self.modules.homeManager; [
       core
       shell
+      zellij
     ];
 
     programs.zsh.oh-my-zsh.theme = "gnzh";

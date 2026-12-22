@@ -9,6 +9,7 @@ pub mod hydrate;
 pub mod mirror;
 pub mod registry;
 pub mod session;
+pub mod tern;
 pub mod util;
 pub mod workspace;
 pub mod zellij;

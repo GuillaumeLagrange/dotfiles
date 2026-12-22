@@ -92,11 +92,6 @@ in
     }/bin/obsidian-focus %u";
   };
 
-  xdg.terminal-exec = {
-    enable = true;
-    settings.default = [ "kitty.desktop" ];
-  };
-
   gtk.enable = true;
 
   # GTK's icon theme, and the `icon_theme` of stylix's qt6ct.conf: without it,
@@ -161,19 +156,6 @@ in
     enableSshSupport = true;
     enableExtraSocket = true;
     pinentry.package = pkgs.pinentry-qt;
-  };
-
-  programs.kitty = {
-    enable = true;
-    settings = {
-      confirm_os_window_close = 0;
-      enable_audio_bell = "no";
-      window_alert_on_bell = "no";
-      mouse_hide_wait = 0.5;
-    };
-    keybindings = {
-      "shift+enter" = "send_text all \\x1b[13;2u";
-    };
   };
 
   programs.ghostty = {

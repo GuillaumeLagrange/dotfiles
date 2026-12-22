@@ -18,7 +18,7 @@ crates/clipboard/  the Wayland watcher and server of the selection, the history 
 crates/desktop/   apps, windows, emoji, power
 crates/browser/    Firefox tabs (TabCtl over D-Bus) and bookmarks
 crates/passwords/  Proton Pass and 1Password
-crates/dev/        zellij sessions, PRs, files
+crates/dev/        wt and Tern sessions, PRs, files
 ```
 
 Frecency (picks per entry, halving every two weeks) is kept in
@@ -34,7 +34,7 @@ Frecency (picks per entry, halving every two weeks) is kept in
 | Clipboard | `clipboard` | `c` | the history, pinned first, then newest first |
 | Browser | `browser` | `b` | Firefox's open tabs (TabCtl), then its bookmarks |
 | Passwords | `passwords` | `p` | Proton Pass (`pass-cli`) and 1Password (`op`) items |
-| Sessions | `sessions` | `s` | zellij sessions, live and resurrectable, in zellij-sessions' order |
+| Sessions | `sessions` | `s` | wt's sessions, the main checkout, then Tern's others, running ones first |
 | Reviews | `reviews` | `r` | the PRs of `reviews --json`, by tab |
 | Files | `files` | `f` | files under the configured roots, .gitignore respected |
 | Power | `power` | `x` | sleep, hibernate, reboot, power off, mildest first |
@@ -189,8 +189,8 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
   locks, and any other command would pop 1Password's unlock or authorization window. Otherwise
   the rows give way to "Unlock 1Password", whose pick runs the listing that does prompt; the
   panel stays, stepping aside while 1Password's window floats.
-- Sessions: two `zellij list-sessions` merged (one listing can leave a live session out), in
-  zellij-sessions' order, with its colours; a session's Colour submenu (Alt+C) lists the palette,
+- Sessions: `wt ls --json` (`modes.sessions.wt`), so the file system decides what there is, plus the
+  Tern sessions wt does not know; opened through `tern-sessions`, whose colours they carry; a session's Colour submenu (Alt+C) lists the palette,
   and picking one sets it in the registry.
 - Files: `ignore`'s parallel walker, published in batches, kept 5 minutes, dropped 10 minutes
   after the panel left the mode.

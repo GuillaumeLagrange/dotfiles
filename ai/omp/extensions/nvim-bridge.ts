@@ -49,15 +49,23 @@ type Pi = {
 // omp has no rename event: poll the title, which is cheap, and rewrite on change.
 const DESCRIPTOR_POLL_MS = 2_000;
 
-// Env comes from the shell that launched omp; absent outside zellij.
+// Env comes from the shell that launched omp.
+const TERN_PANE = process.env.ZELLIJ ? undefined : process.env.TERN_PANE;
+
+/** The Tern session omp runs in: tern-sessions names its settings directory after it. */
+function ternSession(): string | null {
+	const dir = process.env.TERN_CONFIG_DIR;
+	return TERN_PANE && dir && fs.existsSync(path.join(dir, "root")) ? path.basename(dir) : null;
+}
+
 function focusPane(): void {
 	const session = process.env.ZELLIJ_SESSION_NAME;
 	const pane = process.env.ZELLIJ_PANE_ID;
-	if (!session || !pane) return;
-	const proc = spawn("zellij", ["-s", session, "action", "focus-pane-id", pane], {
-		stdio: "ignore",
-		detached: true,
-	});
+	let argv: string[];
+	if (TERN_PANE) argv = ["tern", "focus", TERN_PANE];
+	else if (session && pane) argv = ["zellij", "-s", session, "action", "focus-pane-id", pane];
+	else return;
+	const proc = spawn(argv[0], argv.slice(1), { stdio: "ignore", detached: true });
 	proc.on("error", () => {});
 	proc.unref();
 }
@@ -124,10 +132,11 @@ export default function nvimBridge(pi: Pi) {
 			pid: process.pid,
 			cwd: ctx.cwd,
 			socket: sockPath,
-			// Shown in nvim's session picker, which groups by zellij session.
+			// Shown in nvim's session picker, which groups by session.
 			zellij: process.env.ZELLIJ_SESSION_NAME ?? null,
+			tern: ternSession(),
 			// Lets nvim show or hide this omp's pane next to its own.
-			pane: process.env.ZELLIJ_PANE_ID ?? null,
+			pane: TERN_PANE ?? process.env.ZELLIJ_PANE_ID ?? null,
 			title: title ?? null,
 			accent: accent(title),
 		});

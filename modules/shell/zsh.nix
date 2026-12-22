@@ -43,10 +43,13 @@
         bindkey '^e' autosuggest-accept
 
         autoload -Uz add-zsh-hook
-        _osc133_precmd() { print -n "\e]133;D;$?\a\e]133;A\a" }
-        _osc133_preexec() { print -n "\e]133;C\a" }
-        add-zsh-hook precmd _osc133_precmd
-        add-zsh-hook preexec _osc133_preexec
+        # Tern's shell integration marks prompts and commands itself.
+        if [[ "$TERM_PROGRAM" != tern ]]; then
+          _osc133_precmd() { print -n "\e]133;D;$?\a\e]133;A\a" }
+          _osc133_preexec() { print -n "\e]133;C\a" }
+          add-zsh-hook precmd _osc133_precmd
+          add-zsh-hook preexec _osc133_preexec
+        fi
 
         # A line above the prompt with the last command's exit code when it failed and its
         # wall time when it took 5s or more. Replaces the theme's right prompt.
@@ -88,12 +91,6 @@
         }
         zle -N copy-buffer-to-clipboard
         bindkey '^[w' copy-buffer-to-clipboard
-
-        # A function, not an alias, so ssh keeps zsh's _ssh completion: kitten's own
-        # completer errors out on oh-my-zsh's anchored matchers (r:|=*, l:|=*).
-        if [[ "$TERM" == "xterm-kitty" ]]; then
-          ssh() { kitten ssh "$@" }
-        fi
 
         export PNPM_HOME="${config.home.homeDirectory}/.local/share/pnpm"
         case ":$PATH:" in

@@ -12,8 +12,7 @@
   wl-clipboard,
   xdg-terminal-exec,
   xdg-utils,
-  zellij,
-  zellij-attach,
+  tern-sessions,
 }:
 
 let
@@ -24,14 +23,13 @@ let
     niri
     xdg-terminal-exec
     xdg-utils
-    zellij
-    zellij-attach
+    tern-sessions
   ];
 in
 rustPlatform.buildRustPackage {
   pname = "launcher";
   version = "0.1.0";
-  # With pkgs/zellij-sessions, a path dependency.
+  # With pkgs/tern-sessions, a path dependency.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -39,8 +37,8 @@ rustPlatform.buildRustPackage {
       ./Cargo.toml
       ./Cargo.lock
       ./.config
-      ../zellij-sessions/src
-      ../zellij-sessions/Cargo.toml
+      ../tern-sessions/src
+      ../tern-sessions/Cargo.toml
     ];
   };
   cargoRoot = "launcher";

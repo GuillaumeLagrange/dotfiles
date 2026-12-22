@@ -33,7 +33,7 @@ exec env -u ZELLIJ -u ZELLIJ_SESSION_NAME -u ZELLIJ_PANE_ID kitty -e $command
 EOF
   env -u WAYLAND_DISPLAY -u DISPLAY -u SWAYSOCK -u NIRI_SOCKET \
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
-    setsid nohup nix-shell -p sway --run "exec sway -c $STATE_DIR/sway.cfg" \
+    setsid nohup nix-shell -p sway kitty --run "exec sway -c $STATE_DIR/sway.cfg" \
     >"$STATE_DIR/sway.log" 2>&1 </dev/null &
   echo $! >"$STATE_DIR/sway.pid"
   for _ in $(seq 100); do

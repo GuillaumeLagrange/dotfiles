@@ -9,7 +9,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ignore = "0.4"
-zellij-sessions = { path = "../../../zellij-sessions" }
+tern-sessions = { path = "../../../tern-sessions" }
 
 [dev-dependencies]
 tempfile.workspace = true

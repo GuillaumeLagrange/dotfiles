@@ -64,6 +64,7 @@ describe('session discovery', function()
       omp_pid = vim.uv.os_getpid(),
       omp_socket = RUN_DIR .. '/' .. vim.uv.os_getpid() .. '.sock',
       omp_pane = '7',
+      omp_mux = 'zellij',
       mux_session = 'dotfiles',
     }, session)
   end)
@@ -82,7 +83,7 @@ describe('session discovery', function()
     assert.is_true(session.external)
   end)
 
-  it('reports no zellij session for an omp started outside zellij', function()
+  it('reports no session for an omp started outside one', function()
     descriptor({ pid = vim.uv.os_getpid(), zellij = vim.NIL })
     assert.is_nil(session_for(vim.uv.os_getpid()).mux_session)
   end)
@@ -105,7 +106,7 @@ describe('picker order', function()
     end, states)
   end
 
-  it("puts this zellij session's omps first, then a new one, then the other sessions grouped", function()
+  it("puts this session's omps first, then a new one, then the other sessions grouped", function()
     local states = {
       omp('fixit-1', 'fixit'),
       omp('other', 'web'),
@@ -118,7 +119,7 @@ describe('picker order', function()
     assert.same({ 'mine-1', 'mine-2', 'new', 'fixit-1', 'fixit-2', 'other', 'loose' }, names(Omp.order(states, 'dotfiles')))
   end)
 
-  it('groups by session outside zellij too', function()
+  it('groups by session outside one too', function()
     local states = { omp('b', 'web'), { tool = 'omp' }, omp('a', 'fixit'), omp('c', 'web') }
     assert.same({ 'new', 'a', 'b', 'c' }, names(Omp.order(states, nil)))
   end)

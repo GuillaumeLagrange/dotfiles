@@ -1,6 +1,11 @@
 # The programs this repo builds, and the overlay that makes each `pkgs.<name>` in
 # every host and home. `nix build .#<name>` builds one.
-{ inputs, self, ... }:
+{
+  inputs,
+  self,
+  lib,
+  ...
+}:
 {
   flake.overlays.default =
     final: prev:
@@ -67,7 +72,7 @@
       # Rust CLIs nixpkgs lacks. `just bump` moves them to their latest release.
       cargoTools.linear = final.callPackage ./cargo-tools/linear.nix { };
 
-      launcher = final.callPackage ./launcher/package.nix (rust // { zellij = final.unstable.zellij; });
+      launcher = final.callPackage ./launcher/package.nix rust;
       mux-name = final.callPackage ./mux-name/package.nix { };
       niri-displays = final.callPackage ./niri-displays/package.nix { };
       niri-state = final.callPackage ./niri-state/package.nix rust;
@@ -77,6 +82,9 @@
       reviews = final.callPackage ./reviews/package.nix (rust // { zellij = final.unstable.zellij; });
       # The native messaging host of the TabCtl extension, through which the launcher lists tabs.
       tabctl = final.callPackage ./tabctl/package.nix { };
+      tern-sessions = final.callPackage ./tern-sessions/package.nix rust;
+      # nixpkgs' `tern` is another program.
+      tern-terminal = final.callPackage ./tern/package.nix { };
       wt = final.callPackage ./wt/package.nix (rust // { zellij = final.unstable.zellij; });
       zellij-attach = final.callPackage ./zellij-attach/package.nix { zellij = final.unstable.zellij; };
       zellij-sessions = final.callPackage ./zellij-sessions/package.nix (
@@ -109,12 +117,14 @@
           projections
           reviews
           tabctl
+          tern-sessions
           wt
           zellij-attach
           zellij-sessions
           ;
         inherit (pkgs.cargoTools) linear;
-      };
+      }
+      // lib.optionalAttrs (system == "x86_64-linux") { inherit (pkgs) tern-terminal; };
 
       # The packages run their tests in their builds.
       checks = self'.packages;

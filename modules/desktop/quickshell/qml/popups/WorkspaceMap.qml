@@ -151,7 +151,7 @@ PopupPanel {
                             }
 
                             // The window's icon and title, along the bottom, under a
-                            // line in the colour of the zellij session it shows.
+                            // line in the colour of the Tern session it shows.
                             Rectangle {
                                 id: caption
 

@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use wt_core::config::Config;
 use wt_core::registry::Registry;
 use wt_core::session::Session;
+use wt_core::tern::{self, Tern};
 use wt_core::zellij;
 
 use crate::cmd;
@@ -33,6 +34,10 @@ pub fn run(cfg: &Config, id: Option<&str>) -> Result<()> {
         "{} is gone; `wt rm {id}` to forget it",
         session.path.display()
     );
+    if let Some(tern) = Tern::configured() {
+        tern::lay_out(&tern, &session, &cfg.repos)?;
+        return tern.show(&id);
+    }
     anyhow::ensure!(
         zellij::available(),
         "zellij is not installed; `wt path {id}` prints the root instead"

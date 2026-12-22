@@ -11,7 +11,9 @@ import { afterAll, assert, beforeAll, describe, it, type MockInstance, vi } from
 
 const RUN_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "nvim-bridge-test-"));
 process.env.OMP_NVIM_BRIDGE_DIR = RUN_DIR;
-// Keep the test from grabbing focus in whatever zellij session runs it.
+// Keep the test from grabbing focus in whatever session runs it.
+delete process.env.TERN_PANE;
+delete process.env.ZELLIJ;
 delete process.env.ZELLIJ_SESSION_NAME;
 delete process.env.ZELLIJ_PANE_ID;
 
@@ -100,12 +102,13 @@ describe("nvim-bridge", () => {
 		fs.rmSync(RUN_DIR, { recursive: true, force: true });
 	});
 
-	it("advertises the session with its cwd and zellij pane", () => {
+	it("advertises the session with its cwd and pane", () => {
 		assert.deepEqual(JSON.parse(fs.readFileSync(metaPath, "utf8")), {
 			pid: process.pid,
 			cwd: "/tmp/project",
 			socket: sockPath,
 			zellij: null,
+			tern: null,
 			pane: null,
 			title: null,
 			accent: null,

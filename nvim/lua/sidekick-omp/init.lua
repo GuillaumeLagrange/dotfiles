@@ -1,4 +1,4 @@
--- Sidekick session backend for omp TUIs running in zellij panes.
+-- Sidekick session backend for omp TUIs running in Tern or zellij panes.
 --
 -- The `nvim-bridge` omp extension (dotfiles/ai/omp/extensions) makes every
 -- interactive omp session listen on a unix socket and drop a `<pid>.json`
@@ -6,10 +6,10 @@
 -- `<leader>aa` can attach to an omp already running in another pane, and
 -- `<leader>at` pushes text into its composer. `M.toggle` shows or hides the
 -- attached omp's pane: hiding makes nvim's pane fullscreen. Sidekick's picker
--- lists this zellij session's omps first, then the others grouped by zellij
+-- lists this session's omps first, then the others grouped by
 -- session, each with its title in its prompt's colour.
 --
--- It is also sidekick's backend for new sessions: starting one opens a zellij
+-- It is also sidekick's backend for new sessions: starting one opens a
 -- pane running omp and attaches to it once its descriptor shows up.
 
 -- Overridable so tests stay out of the real session registry.
@@ -20,7 +20,8 @@ local RUN_DIR = vim.env.OMP_NVIM_BRIDGE_DIR or vim.fs.normalize('~/.omp/run/nvim
 ---@field cwd string
 ---@field socket string
 ---@field zellij? string zellij session the omp runs in
----@field pane? string zellij pane id the omp runs in
+---@field tern? string Tern session the omp runs in
+---@field pane? string pane id the omp runs in
 ---@field title? string omp's session title
 ---@field accent? string hex colour omp tints its prompt with
 
@@ -28,12 +29,22 @@ local RUN_DIR = vim.env.OMP_NVIM_BRIDGE_DIR or vim.fs.normalize('~/.omp/run/nvim
 ---@field omp_pid? integer
 ---@field omp_socket? string
 ---@field omp_pane? string
+---@field omp_mux? 'tern'|'zellij'
 ---@field omp_title? string
 ---@field omp_accent? string
 ---@field spawning? boolean pane requested, omp not registered yet
 ---@field queue? table[] ops issued while spawning
 local M = {}
 M.__index = M
+
+-- The multiplexer nvim runs in, its pane there and its session's name.
+local TERN = vim.env.TERN_PANE ~= nil and vim.env.ZELLIJ == nil
+local MUX = TERN and 'tern' or 'zellij'
+local PANE = TERN and vim.env.TERN_PANE or vim.env.ZELLIJ_PANE_ID
+local SESSION = vim.env.ZELLIJ_SESSION_NAME
+if TERN then
+  SESSION = vim.uv.fs_stat((vim.env.TERN_CONFIG_DIR or '') .. '/root') and vim.fs.basename(vim.env.TERN_CONFIG_DIR) or nil
+end
 M.priority = 50
 
 ---@return sidekick.omp.Descriptor[]
@@ -130,7 +141,8 @@ local function state_of(info)
     omp_pane = info.pane,
     omp_title = info.title,
     omp_accent = info.accent,
-    mux_session = info.zellij,
+    omp_mux = info.tern and 'tern' or info.zellij and 'zellij' or nil,
+    mux_session = info.tern or info.zellij,
   }
 end
 
@@ -138,9 +150,9 @@ function M.sessions()
   return vim.tbl_map(state_of, descriptors())
 end
 
---- Picker order: the omps of `here` (a zellij session name) first, then the
---- entry that starts a new one, then every other zellij session's omps
---- together, sessions by name, then those outside zellij. Stable otherwise.
+--- Picker order: the omps of `here` (a session name) first, then the
+--- entry that starts a new one, then every other session's omps
+--- together, sessions by name, then those outside any. Stable otherwise.
 ---@param states sidekick.cli.State[]
 ---@param here? string
 ---@return sidekick.cli.State[]
@@ -169,7 +181,7 @@ function M.order(states, here)
 end
 
 --- Sidekick's picker row, with an omp's title in its prompt's colour and the
---- zellij session it runs in.
+--- session it runs in.
 ---@param state sidekick.cli.State
 ---@param picker? snacks.Picker
 ---@param fallback fun(state: sidekick.cli.State, picker?: snacks.Picker): snacks.picker.Highlight[]
@@ -205,8 +217,8 @@ local function format(state, picker, fallback)
   ret[#ret + 1] = { title, title_hl }
   ret[#ret + 1] = { (' '):rep(width + 2 - vim.api.nvim_strwidth(title)) }
 
-  local zellij = ('[%s]'):format(s.mux_session or 'no zellij')
-  ret[#ret + 1] = { zellij, s.mux_session == vim.env.ZELLIJ_SESSION_NAME and 'Special' or 'Comment' }
+  local session = ('[%s]'):format(s.mux_session or 'no session')
+  ret[#ret + 1] = { session, s.mux_session == SESSION and 'Special' or 'Comment' }
   ret[#ret + 1] = { ' ' }
   if picker then
     local item = setmetatable({}, state) --[[@as snacks.picker.Item]]
@@ -221,13 +233,46 @@ end
 
 ---@param args string[]
 ---@return string? stdout
-local function zellij(args)
-  local out = vim.system(vim.list_extend({ 'zellij', 'action' }, args), { text = true }):wait()
+local function mux(args)
+  local cmd = TERN and { 'tern' } or { 'zellij', 'action' }
+  local out = vim.system(vim.list_extend(cmd, args), { text = true }):wait()
   if out.code ~= 0 then
-    vim.notify(('zellij %s: %s'):format(args[1], vim.trim(out.stderr or '')), vim.log.levels.WARN)
+    vim.notify(('%s %s: %s'):format(MUX, args[1], vim.trim(out.stderr or '')), vim.log.levels.WARN)
     return nil
   end
   return out.stdout
+end
+
+--- Every pane of nvim's session by id: its tab, and whether one fills that tab.
+---@return table<string, {tab: integer, fullscreen: boolean}>?
+local function panes()
+  local out = mux(TERN and { 'ls', '--json' } or { 'list-panes', '--json', '--state', '--tab' })
+  if not out then
+    return nil
+  end
+  local ret = {}
+  if not TERN then
+    for _, pane in ipairs(vim.json.decode(out)) do
+      if not pane.is_plugin then
+        ret[tostring(pane.id)] = { tab = pane.tab_id, fullscreen = pane.is_fullscreen }
+      end
+    end
+    return ret
+  end
+  for _, session in ipairs(vim.json.decode(out).sessions) do
+    for _, tab in ipairs(session.tabs) do
+      for _, block in ipairs(tab.blocks) do
+        ret[('%d'):format(block.id)] = { tab = tab.id, fullscreen = tab.zoomed }
+      end
+    end
+  end
+  return ret
+end
+
+--- Toggles fullscreen on the focused pane. Tern has no command for it: its zoom bind does
+--- it (modules/desktop/tern/settings.json).
+local function toggle_fullscreen()
+  mux(TERN and { 'ctl', 'key', 'Alt+f' } or { 'toggle-fullscreen' })
 end
 
 --- Show this omp's pane next to nvim's, or hide it behind a fullscreen nvim.
@@ -236,39 +281,32 @@ function M:toggle_pane(show)
   if self.spawning then
     return
   end
-  local here = vim.env.ZELLIJ_PANE_ID
-  if not (here and self.omp_pane and self.mux_session == vim.env.ZELLIJ_SESSION_NAME) then
-    vim.notify(('omp %d has no pane in this zellij session'):format(self.omp_pid), vim.log.levels.WARN)
+  if not (PANE and self.omp_pane and self.omp_mux == MUX and self.mux_session == SESSION) then
+    vim.notify(('omp %d has no pane in this session'):format(self.omp_pid), vim.log.levels.WARN)
     return
   end
-  local out = zellij({ 'list-panes', '--json', '--state', '--tab' })
-  if not out then
+  local all = panes()
+  if not all then
     return
   end
-  local panes = {} ---@type table<string, {tab_id: integer, is_fullscreen: boolean}>
-  for _, pane in ipairs(vim.json.decode(out)) do
-    if not pane.is_plugin then
-      panes[tostring(pane.id)] = pane
-    end
-  end
-  local nvim, omp = panes[here], panes[self.omp_pane]
+  local nvim, omp = all[PANE], all[self.omp_pane]
   if not (nvim and omp) then
     vim.notify(('omp %d: pane %s is gone'):format(self.omp_pid, self.omp_pane), vim.log.levels.WARN)
     return
   end
-  local shown = omp.tab_id == nvim.tab_id and not nvim.is_fullscreen
+  local shown = omp.tab == nvim.tab and not nvim.fullscreen
   if show == nil then
     show = not shown
   end
   if show then
     -- Focusing another pane would carry the fullscreen over to it.
-    if nvim.is_fullscreen then
-      zellij({ 'toggle-fullscreen' })
+    if nvim.fullscreen then
+      toggle_fullscreen()
     end
-    zellij({ 'focus-pane-id', 'terminal_' .. self.omp_pane })
+    mux(TERN and { 'focus', self.omp_pane } or { 'focus-pane-id', 'terminal_' .. self.omp_pane })
   elseif shown then
-    -- The keymap ran in nvim, so its pane has the focus `toggle-fullscreen` acts on.
-    zellij({ 'toggle-fullscreen' })
+    -- The keymap ran in nvim, so its pane has the focus this acts on.
+    toggle_fullscreen()
   end
 end
 
@@ -318,7 +356,7 @@ local function attach_when_up(placeholder, known)
   )
 end
 
---- Start omp in a new zellij pane. Returns no terminal command: sidekick keeps
+--- Start omp in a new pane. Returns no terminal command: sidekick keeps
 --- this session attached as a placeholder until the real omp registers.
 function M:start()
   local known = {} ---@type table<integer, boolean>
@@ -331,6 +369,9 @@ function M:start()
   -- command, here the zsh wrapper below, and ignores the titles omp sets.
   local cmd = { 'zellij', 'action', 'new-pane', '--close-on-exit', '--cwd', self.cwd }
   vim.list_extend(cmd, { '--name', table.concat(self.tool.cmd, ' '), '--' })
+  if TERN then
+    cmd = { 'tern', 'split', PANE, 'right', '--cwd', self.cwd, '--' }
+  end
   -- OMP_NVIM_BRIDGE_HOLD: the omp holds what is typed in its pane until the
   -- release sent after the queue, so it lands after the text sent meanwhile.
   -- An interactive zsh that runs its chpwd hooks as if it had just cd-ed here:
@@ -374,7 +415,7 @@ function M.setup()
   local State = require('sidekick.cli.state')
   local get = State.get
   State.get = function(filter)
-    return M.order(get(filter), vim.env.ZELLIJ_SESSION_NAME)
+    return M.order(get(filter), SESSION)
   end
   local Select = require('sidekick.cli.ui.select')
   local fallback = Select.format

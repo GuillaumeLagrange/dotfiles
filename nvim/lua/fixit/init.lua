@@ -293,7 +293,7 @@ function M.send(text, snapshot)
   local ok, err = pcall(vim.system, cmd, { text = true }, function(res)
     vim.schedule(function()
       if res.code == 0 then
-        vim.notify(('fixit: omp on it in zellij session %s'):format(vim.trim(res.stdout)))
+        vim.notify(('fixit: omp on it in session %s'):format(vim.trim(res.stdout)))
       else
         vim.notify('fixit: ' .. vim.trim(res.stderr), vim.log.levels.WARN)
       end

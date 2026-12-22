@@ -175,7 +175,7 @@ impl Fixture {
 
         let f = Fixture { root, env };
         // The real config and layout: what review drives in production.
-        let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/shell");
+        let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/zellij");
         let zellij = f.root.join("config/zellij");
         std::fs::create_dir_all(zellij.join("layouts")).unwrap();
         std::fs::copy(shell.join("zellij.kdl"), zellij.join("config.kdl")).unwrap();
@@ -689,4 +689,89 @@ fn mine_leaves_edits_inside_a_submodule_alone() {
         std::fs::read_to_string(f.ws().join("app/sub/one")).unwrap(),
         "edited"
     );
+}
+
+/// The same, on a machine set up for Tern.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod in_tern {
+    use super::*;
+    use wt_core::tern::Tern;
+
+    struct InTern {
+        f: Fixture,
+        tern: Tern,
+    }
+
+    impl InTern {
+        fn new() -> Self {
+            let f = Fixture::new();
+            let tern = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join("tern"))
+                .find(|path| path.is_file())
+                .expect("tern is on PATH");
+            f.write("config/tern/settings.json", "{}");
+            f.write(
+                "config/tern-sessions/config.json",
+                &format!(r#"{{"tern":"{}","palette":[]}}"#, tern.display()),
+            );
+            std::fs::create_dir_all(f.root.join("config/tern/plugins")).unwrap();
+            // nextest runs each test in a process of its own.
+            for (var, value) in &f.env {
+                std::env::set_var(var, value);
+            }
+            std::env::remove_var("NIRI_SOCKET");
+            let tern = Tern::configured().unwrap();
+            InTern { f, tern }
+        }
+
+        fn tabs(&self, session: &str) -> Vec<String> {
+            let tabs = self.tern.tabs(session).unwrap();
+            tabs.iter()
+                .map(|tab| tab.name.split_whitespace().last().unwrap().to_owned())
+                .collect()
+        }
+    }
+
+    impl Drop for InTern {
+        fn drop(&mut self) {
+            for name in self.tern.names() {
+                let _ = self.tern.delete(&name);
+            }
+        }
+    }
+
+    #[test]
+    fn mine_opens_in_the_wt_session_holding_the_branch() {
+        let t = InTern::new();
+        t.f.wt(&["new", "feat", "--repo", "app", "--repo", "lib"]);
+        let worktree = t.f.ws().join("sessions/feat/app");
+        t.f.git(&worktree, &["switch", "-q", "feature"]);
+
+        assert_ok(&t.f.review(&["--mine", URL, "feature"]));
+        assert_ok(&t.f.review(&["--mine", URL, "feature"]));
+
+        assert_eq!(t.tabs("feat"), ["app", "lib"]);
+        assert_eq!(t.f.log("gh"), "", "nothing is checked out");
+    }
+
+    #[test]
+    fn mine_opens_in_the_main_session_otherwise() {
+        let t = InTern::new();
+        assert_ok(&t.f.review(&["--mine", URL, "feature"]));
+        assert_eq!(t.f.branch(&t.f.ws().join("app")), "feature");
+        assert_eq!(t.tabs("main"), ["app"]);
+    }
+
+    #[test]
+    fn a_pr_replaces_the_tab_of_another_one_of_its_repo() {
+        let t = InTern::new();
+        t.f.write("prs/9", "feature");
+        t.f.wt(&["new", "reviews", "--repo", "app"]);
+
+        assert_ok(&t.f.review(&["--pr", URL]));
+        assert_eq!(t.tabs("reviews"), ["app#7"]);
+
+        assert_ok(&t.f.review(&["--pr", "https://github.com/acme/app/pull/9"]));
+        assert_eq!(t.tabs("reviews"), ["app#9"]);
+    }
 }

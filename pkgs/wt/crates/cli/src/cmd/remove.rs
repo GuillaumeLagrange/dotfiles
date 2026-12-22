@@ -4,6 +4,7 @@ use wt_core::config::Config;
 use wt_core::git;
 use wt_core::registry::Registry;
 use wt_core::session::Session;
+use wt_core::tern::Tern;
 use wt_core::workspace;
 
 use crate::cmd;
@@ -61,6 +62,10 @@ pub fn run(cfg: &Config, id: Option<&str>, force: bool) -> Result<()> {
     reg.remove(&id);
     reg.save()?;
     println!("removed {id}");
+    // Last: run from inside the session, this ends wt too.
+    if let Some(tern) = Tern::configured() {
+        tern.delete(&id)?;
+    }
     Ok(())
 }
 

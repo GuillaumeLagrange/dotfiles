@@ -60,16 +60,6 @@ in
     libsecret
   ];
 
-  # The kitty windows the binds below open under their own app id: hidden
-  # entries, there only so the bar's strip finds kitty's icon for them.
-  xdg.desktopEntries = lib.genAttrs [ "zellij-session" "omp-panel" ] (class: {
-    name = class;
-    icon = "kitty";
-    exec = "${commands.terminal} --class ${class}";
-    noDisplay = true;
-    settings.StartupWMClass = class;
-  });
-
   systemd.user.services.niri-workspaces = {
     Unit = {
       Description = "Keep niri's numbered workspaces sway-like";
@@ -191,8 +181,6 @@ in
           Mod+Backslash { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle sessions"}; }
           Mod+Escape { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle power"}; }
           ${lib.optionalString config.work.enable "Mod+Shift+Backslash { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle reviews"}; }"}
-          Mod+A { spawn ${quoteArgs commands.terminal} "--class" "omp-panel" "-e" "omp-panel"; }
-          Mod+BackSpace { spawn ${quoteArgs commands.terminal} "--class" "omp-panel" "-e" "omp-panel"; }
 
           Mod+W { spawn ${
             quoteArgs (
@@ -344,19 +332,10 @@ in
       }
 
       window-rule {
-          match app-id="^zellij-session$"
           match app-id="^firefox$"
           exclude title="^Picture-in-Picture$"
 
           open-maximized true
-      }
-
-      window-rule {
-          match app-id="^omp-panel$"
-
-          open-floating true
-          default-column-width { proportion 0.8; }
-          default-window-height { proportion 0.7; }
       }
 
       window-rule {
@@ -415,7 +394,7 @@ in
         honor-xdg-activation-with-invalid-serial
       }
 
-      // Each zellij session's terminals bordered in its colour, written by zellij-sessions.
-      include optional=true "${config.xdg.stateHome}/zellij-sessions/niri.kdl"
+      // Each Tern session's window bordered in its colour, written by tern-sessions.
+      include optional=true "${config.xdg.stateHome}/tern-sessions/niri.kdl"
     '';
 }

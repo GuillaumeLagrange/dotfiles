@@ -1,0 +1,7 @@
+schema = 1
+id = "dotfiles"
+name = "Dotfiles"
+version = "0.1.0"
+description = "Window titles by session, and the zellij keybinds Tern has no command for."
+icon = "terminal"
+window = "window.luau"

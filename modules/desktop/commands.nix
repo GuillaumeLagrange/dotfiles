@@ -67,7 +67,8 @@ in
   inherit lockScript lockWallpaper;
   lock = "${lockScript}/bin/lock.sh";
 
-  terminal = lib.getExe config.programs.kitty.package;
+  # A plain terminal; `-e COMMAND...` runs a command in it.
+  terminal = "${lib.getExe pkgs.tern-sessions} terminal";
 
   quickshellIpc = "${quickshell}/bin/qs -c bar ipc call";
 

@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use wt_core::config::Config;
 use wt_core::registry::Registry;
 use wt_core::session::{self, Session};
+use wt_core::tern::Tern;
 use wt_core::{git, hydrate, util, zellij};
 
 use crate::cmd;
@@ -21,9 +22,15 @@ pub fn run(cfg: &Config, id: &str, name: &str) -> Result<()> {
         "session `{new_id}` already exists"
     );
 
-    // Its panes hold the old root in their environment and their cwd, and zellij
+    // Its panes hold the old root in their environment and their cwd, and the terminal
     // knows it by the old name: nothing a rename from out here can update.
-    if zellij::available() {
+    let tern = Tern::configured();
+    if let Some(tern) = &tern {
+        anyhow::ensure!(
+            !tern.is_live(&id),
+            "`{id}` is running in Tern; `tern-sessions delete {id}` ends its programs first"
+        );
+    } else if zellij::available() {
         anyhow::ensure!(
             !zellij::is_live(&id)?,
             "`{id}` has a running zellij session; quit it first"
@@ -53,7 +60,9 @@ pub fn run(cfg: &Config, id: &str, name: &str) -> Result<()> {
     println!("{id} -> {new_id} ({})", path.display());
 
     // Saved for resurrection under the old name, with the old cwds in its layout.
-    if zellij::available() {
+    if let Some(tern) = &tern {
+        tern.delete(&id)?;
+    } else if zellij::available() {
         zellij::delete(&id)?;
     }
 

@@ -32,8 +32,8 @@ qml/
                 tabs of PRs and their stacks, from `reviews --json`), TrayOrder
                 (the tray's drawer and pinned icons, in order), StartPins (the
                 start menu's pins), Displays (saved display setups, through
-                `niri-displays`), Sessions (each zellij session's colour, from
-                zellij-sessions' files, for the strip's and the map's dots),
+                `niri-displays`), Sessions (each Tern session's colour, from
+                tern-sessions' files, for the strip's and the map's dots),
                 Launcher (the client of the `launcher` daemon's socket), Panels
                 (hands an open panel over to the focused output's bar).
   bar/          Bar.qml plus one file per widget; StartCorner is the start

@@ -5,6 +5,13 @@
   programs.zsh.initContent =
     # zsh
     ''
+      # A Tern session's root; its panes start with the login environment.
+      if [[ -n "$TERN_PANE" && -r "$TERN_CONFIG_DIR/root" ]]; then
+        _wt_root=$(<"$TERN_CONFIG_DIR/root")
+        [[ -f "$_wt_root/.wt/session.json" ]] && export WORKSPACE_ROOT="$_wt_root"
+        unset _wt_root
+      fi
+
       # A zellij session attached without wt (zellij attach, the session manager) lacks
       # its WORKSPACE_ROOT: look it up by session name.
       if [[ -n "$ZELLIJ_SESSION_NAME" && ! -f "''${WORKSPACE_ROOT:-/nonexistent}/.wt/session.json" ]] &&
@@ -42,7 +49,7 @@
       }
 
       # cd relative to the workspace root, falling back to a fuzzy match of the first
-      # component, and name the zellij tab after the repo.
+      # component, and name the tab after the repo.
       cdr() {
         local root=$(workspace_root)
         if (( $# == 0 )) || [[ -d "$root/$1" ]]; then
@@ -59,8 +66,11 @@
           fi
           cd "$root/$pick$rest" || return
         fi
-        if [[ -n "$ZELLIJ" ]] && (( $+commands[mux-name] )); then
+        (( $+commands[mux-name] )) || return 0
+        if [[ -n "$ZELLIJ" ]]; then
           zellij action rename-tab "$(mux-name "$PWD")"
+        elif [[ -n "$TERN_PANE" ]]; then
+          tern rename "$TERN_PANE" "$(mux-name "$PWD")" > /dev/null
         fi
       }
       compdef '_files -W "$(workspace_root)" -/' cdr

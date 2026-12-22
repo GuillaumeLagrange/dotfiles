@@ -32,11 +32,9 @@ let
   '';
 
   reviewTab = pkgs.writeShellScript "review-tab" ''
-    title=$(${pkgs.niri}/bin/niri msg --json focused-window | ${pkgs.jq}/bin/jq -r '.title // empty')
-    session=''${title%% | *}
-    [ -n "$session" ] || exit 0
-    ${config.programs.zellij.package}/bin/zellij --session "$session" action current-tab-info --json 2>/dev/null |
-      ${pkgs.jq}/bin/jq -r '.name // empty'
+    # A Tern session's title is `<session> | <tab>`.
+    ${pkgs.niri}/bin/niri msg --json focused-window |
+      ${pkgs.jq}/bin/jq -r 'select(.app_id == "so.stencil.tern") | .title | split(" | ")[1:] | join(" | ")'
   '';
 
   btPair = pkgs.writers.writePython3Bin "bt-pair" {
@@ -206,7 +204,7 @@ let
         readonly property string trayContextMenu: "${trayContextMenu}/bin/tray-context-menu"
         readonly property string screenrecord: ${builtins.toJSON commands.screenrecordScreen}
         // The reviews picker in a terminal, spawned through niri so it runs in the session's
-        // environment; a pick opens in that window.
+        // environment; a pick opens its session's window.
         readonly property var review: ${
           builtins.toJSON (
             [
@@ -240,7 +238,7 @@ let
         readonly property var chdir: ["${pkgs.coreutils}/bin/env", "-C"]
         // The pill's data (`--json`) and its refresh, from the picker's own binary.
         readonly property string reviews: "${lib.getExe reviews}"
-        // The name of the zellij tab in the focused window, if it shows one.
+        // The name of the Tern tab in the focused window, if it shows one.
         readonly property string reviewTab: "${reviewTab}"
         readonly property bool reviewsEnabled: ${lib.boolToString config.work.enable}
         readonly property string systemdInhibit: "${pkgs.systemd}/bin/systemd-inhibit"

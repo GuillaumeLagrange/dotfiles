@@ -13,6 +13,7 @@
       core
       shell
       work
+      zellij
       (self.lib.zellijAccent "base0D")
     ];
 

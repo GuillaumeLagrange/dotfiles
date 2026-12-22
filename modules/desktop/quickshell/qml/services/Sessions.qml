@@ -1,6 +1,6 @@
 pragma Singleton
-// Each zellij session's colour (pkgs/zellij-sessions), for marking the windows
-// that show it. Set from omp-panel; read here from its files.
+// Each Tern session's colour (pkgs/tern-sessions), for marking the windows that
+// show it. Set from the launcher; read here from its files.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -24,8 +24,8 @@ Singleton {
         root.colors = colors;
     }
 
-    // The colour of the session a window shows, from the title zellij gives its
-    // terminal (`<session> | <pane>`), or "".
+    // The colour of the session a window shows, from its title
+    // (`<session> | <tab>`), or "".
     function windowColor(id: var): string {
         const title = Niri.windowTitles[id] ?? "";
         const cut = title.indexOf(" | ");
@@ -35,14 +35,14 @@ Singleton {
     FileView {
         id: paletteFile
 
-        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/zellij-sessions/palette.json"
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/tern-sessions/config.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
             try {
                 const palette = {};
-                for (const swatch of JSON.parse(paletteFile.text()))
+                for (const swatch of JSON.parse(paletteFile.text()).palette)
                     palette[swatch.name] = swatch.color;
                 root._palette = palette;
                 root._rebuild();
@@ -53,7 +53,7 @@ Singleton {
     FileView {
         id: sessionsFile
 
-        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/zellij-sessions/sessions.json"
+        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/tern-sessions/sessions.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()

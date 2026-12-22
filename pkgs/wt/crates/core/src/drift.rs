@@ -5,6 +5,7 @@ use anyhow::Result;
 
 use crate::config::Config;
 use crate::session::{RepoState, Session};
+use crate::tern::{self, Tern};
 use crate::util::capture;
 use crate::workspace::{self, Reproduce};
 use crate::{envrc, git, hydrate, mirror, session, util, zellij};
@@ -48,7 +49,7 @@ impl Drift {
             Self::SessionEnvrcStale => ".envrc is not the one wt generates for a session".into(),
             Self::DirenvNotAllowed => "direnv has not been allowed here".into(),
             Self::MarkerMissing => format!("{} is missing", session::MARKER),
-            Self::TabMissing { repo } => format!("`{repo}` has no tab in the zellij session"),
+            Self::TabMissing { repo } => format!("`{repo}` has no tab in the running session"),
             Self::WorktreeRecordStale { repo, path } => {
                 format!("`{repo}` still records a worktree at {path}")
             }
@@ -138,7 +139,13 @@ pub fn detect(cfg: &Config, session: &Session) -> Result<Vec<Drift>> {
     // repaired: tabs are the multiplexer's state, not the directory's, and one
     // nobody is looking at cannot be given a tab that works (see
     // `zellij::has_client`).
-    if zellij::available() && zellij::has_client(&session.id).unwrap_or(false) {
+    if let Some(tern) = Tern::configured() {
+        if tern.is_live(&session.id) {
+            for repo in tern::untabbed(&tern, session, &cfg.repos)? {
+                drift.push(Drift::TabMissing { repo });
+            }
+        }
+    } else if zellij::available() && zellij::has_client(&session.id).unwrap_or(false) {
         for repo in zellij::untabbed(session).unwrap_or_default() {
             drift.push(Drift::TabMissing { repo });
         }
@@ -188,9 +195,12 @@ pub fn fix(cfg: &Config, session: &Session, item: &Drift) -> Result<()> {
         Drift::MarkerMissing => {
             session::write_marker(&session.path, &session.id, &cfg.workspace)?;
         }
-        Drift::TabMissing { repo } => {
-            zellij::open_tab(session, repo, &cfg.repos)?;
-        }
+        Drift::TabMissing { repo } => match Tern::configured() {
+            Some(tern) => {
+                tern::open_tab(&tern, session, repo)?;
+            }
+            None => zellij::open_tab(session, repo, &cfg.repos)?,
+        },
         Drift::WorktreeRecordStale { repo, path } => {
             git::prune_record(&cfg.workspace.join(repo), std::path::Path::new(path))?;
             if session.repo_state(repo) == RepoState::Absent {

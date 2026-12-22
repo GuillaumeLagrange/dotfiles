@@ -40,7 +40,7 @@ require('sidekick.config').cli.tools = {
   },
 }
 
--- Every omp runs in a zellij pane: attach over the unix socket exposed by the
+-- Every omp runs in a pane of its own: attach over the unix socket exposed by the
 -- `nvim-bridge` omp extension, and start new ones in a fresh pane.
 require('sidekick-omp').setup()
 

@@ -8,4 +8,5 @@ license.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tern-sessions = { path = "../../../tern-sessions" }
 toml = { version = "1.1.4", default-features = false, features = ["parse", "serde", "std"] }

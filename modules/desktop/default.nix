@@ -35,7 +35,7 @@
   };
 
   # The session's config and apps: niri, the quickshell bar and its launcher, lock and idle,
-  # browsers, terminals.
+  # browsers, Tern.
   flake.modules.homeManager.desktop = {
     imports = [
       ./apps.nix
@@ -46,7 +46,7 @@
       ./lock.nix
       ./niri.nix
       ./quickshell
-      ./zellij-sessions.nix
+      ./tern
     ];
 
     # Set by `work-desktop`. niri's and the bar's configs are generated text, so

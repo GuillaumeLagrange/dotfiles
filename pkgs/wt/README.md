@@ -21,6 +21,14 @@ wt tabs [<id>]     open the tabs a running session's members lack, for a client 
 wt sync [--fix]    drift report / repair
 ```
 
+## Tern
+
+On a machine set up for Tern (`~/.config/tern-sessions/config.json`, see `pkgs/tern-sessions`),
+sessions open in Tern and what is said of zellij below does not apply. `wt <id>` starts the
+session's Tern, opens the tabs its members lack and goes to its window. A member that joins later
+gets the last tab: Tern's command line cannot order tabs. `wt rm` ends the session's Tern;
+`wt mv` refuses while it runs.
+
 ## Layout
 
 ```

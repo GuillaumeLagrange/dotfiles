@@ -55,7 +55,8 @@ graph LR
 - `modules/` holds the groups hosts and homes mix and match. A group can have a NixOS side,
   a home-manager side, or both, in the same directory:
   - `core`: what every machine and every home has (nix, my user, home-manager, theme)
-  - `shell`: the terminal (zsh, zellij, git, editors, CLI tools)
+  - `shell`: the terminal (zsh, git, editors, CLI tools)
+  - `zellij`: the multiplexer of machines without a screen
   - `desktop`: a machine I sit in front of (greetd + Noctalia Greeter, niri, the quickshell bar, apps)
   - `work`: CodSpeed tooling, and `work-desktop` for what a work machine with a screen adds
   - `laptop`, `encrypted-disk`, `secure-boot`, `stall-tracing`

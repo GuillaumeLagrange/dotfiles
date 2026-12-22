@@ -132,18 +132,6 @@ let
     ];
     text = builtins.readFile ./zellij-fzf-url.sh;
   };
-
-  ompFixit = pkgs.writeShellApplication {
-    name = "omp-fixit";
-    runtimeInputs = [
-      config.programs.zellij.package
-      pkgs.jq
-      pkgs.gawk
-      pkgs.coreutils
-      pkgs.util-linux
-    ];
-    text = builtins.readFile ./omp-fixit.sh;
-  };
 in
 {
   _class = "homeManager";
@@ -179,6 +167,9 @@ in
     z = "zellij";
   };
 
+  # Until zellij shows kitty's unicode placeholders: zellij-org/zellij#5530.
+  home.sessionVariables.PI_NO_KITTY_PLACEHOLDERS = "1";
+
   programs.zsh.initContent = ''
     if [ -n "$SSH_CONNECTION" ] && [ -n "$SSH_AUTH_SOCK" ]; then
       if [ -S "$SSH_AUTH_SOCK" ] && [ "$SSH_AUTH_SOCK" != "$HOME/.ssh/ssh_auth_sock" ]; then
@@ -199,6 +190,5 @@ in
     zellijFzfUrl
     pkgs.zellij-attach
     pkgs.omp-panel
-    ompFixit
   ];
 }

@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   rustPlatform,
   installShellFiles,
   makeWrapper,
@@ -11,6 +12,7 @@
   mux-name,
   zellij-sessions,
   util-linux,
+  tern-terminal,
 }:
 
 let
@@ -29,15 +31,20 @@ rustPlatform.buildRustPackage {
   pname = "wt";
   version = "0.1.0";
 
+  # With pkgs/tern-sessions, a path dependency.
   src = lib.fileset.toSource {
-    root = ./.;
+    root = ../.;
     fileset = lib.fileset.unions [
       ./crates
       ./Cargo.toml
       ./Cargo.lock
       ./.config
+      ../tern-sessions/src
+      ../tern-sessions/Cargo.toml
     ];
   };
+  cargoRoot = "wt";
+  buildAndTestSubdir = "wt";
   cargoLock.lockFile = ./Cargo.lock;
 
   nativeBuildInputs = [
@@ -53,7 +60,8 @@ rustPlatform.buildRustPackage {
     zellij
     direnv
     util-linux
-  ];
+  ]
+  ++ lib.optionals (stdenv.hostPlatform.system == "x86_64-linux") [ tern-terminal ];
   postInstall = ''
     wrapProgram $out/bin/wt --prefix PATH : ${lib.makeBinPath runtimeInputs}
     installShellCompletion --cmd wt --zsh <(COMPLETE=zsh $out/bin/wt)

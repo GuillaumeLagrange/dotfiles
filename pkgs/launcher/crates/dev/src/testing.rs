@@ -3,7 +3,6 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use launcher_core::testing::Handles;
 use launcher_core::{Config, Ctx, Mode};
@@ -37,6 +36,9 @@ impl Fixture {
         std::env::set_var("STUB_LOG", root.join("log"));
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_STATE_HOME", root.join("state"));
+        std::env::remove_var("NIRI_SOCKET");
+        // Notifications go over the session bus.
+        std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
         let (ctx, handles) = Ctx::testing(&root.join("launcher"), Config::with_modes(modes));
         let fx = Fixture { dir, ctx, handles };
         fx.stub("niri", NIRI);
@@ -78,17 +80,6 @@ impl Fixture {
                 None => unresolve(&line),
             })
             .collect()
-    }
-
-    /// Waits for `n` spawns; a spawn that never comes is nextest's timeout.
-    pub fn wait_spawned(&self, n: usize) -> Vec<String> {
-        loop {
-            let spawned = self.spawned();
-            if spawned.len() >= n {
-                return spawned;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 }
 

@@ -1,6 +1,6 @@
 usage() {
   cat <<EOF
-omp-fixit - hand a prompt to an interactive omp, in its own tab of a background zellij session
+omp-fixit - hand a prompt to an interactive omp, in its own tab of a background session
 
 Usage:
   omp-fixit [-s SESSION] [-c CONTEXT_FILE] NAME DIR PROMPT
@@ -10,11 +10,11 @@ Usage:
   PROMPT   the task; '-' reads it from stdin
 
 Options:
-  -s, --session SESSION     zellij session to run in (default: fixit)
+  -s, --session SESSION     Tern (or zellij) session to run in (default: fixit)
   -c, --context FILE        a file describing the state the task was sent from; its path is
                             appended to the prompt
 
-Attach to the session to watch or step in, or pick the omp in omp-panel.
+Open the session to watch or step in.
 EOF
 }
 
@@ -57,6 +57,12 @@ if [[ "$prompt" == - ]]; then
 fi
 if [[ -n "$context" ]]; then
   prompt+=$'\n\n'"State captured when this task was sent: $context"
+fi
+
+if [[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/tern-sessions/config.json" ]]; then
+  tern-sessions tab --cwd "$dir" "$session" "$name" -- env "OMP_FIXIT=$name" omp --auto-approve "$prompt"
+  echo "$session"
+  exit 0
 fi
 
 # Outside a pane: zellij refuses to create a session from inside one. Without OMPCODE: the pane's

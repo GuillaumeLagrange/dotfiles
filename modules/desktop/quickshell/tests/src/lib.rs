@@ -151,7 +151,7 @@ impl Session {
             )
             .unwrap();
         }
-        // The zellij tab name a test puts in `tab`, as Config.reviewTab prints it.
+        // The Tern tab name a test puts in `tab`, as Config.reviewTab prints it.
         write_exe(
             &root.join("bin/review-tab"),
             &format!("cat {} 2>/dev/null\n", p("tab")),

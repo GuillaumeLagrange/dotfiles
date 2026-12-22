@@ -1,7 +1,8 @@
-# The PR picker, and `reviews open`, which opens a PR in zellij. The bar reads it
+# The PR picker, and `reviews open`, which opens a PR in Tern or zellij. The bar reads it
 # through `reviews --json`.
 {
   lib,
+  stdenv,
   rustPlatform,
   makeWrapper,
   gh,
@@ -15,12 +16,13 @@
   wt,
   util-linux,
   libnotify,
+  tern-terminal,
 }:
 
 rustPlatform.buildRustPackage {
   pname = "reviews";
   version = "0.1.0";
-  # wt-core is a path dependency; the tests copy the shell's zellij config and run mux-name.sh.
+  # wt-core is a path dependency; the tests copy the zellij config and run mux-name.sh.
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -32,8 +34,10 @@ rustPlatform.buildRustPackage {
       ../wt/crates
       ../wt/Cargo.toml
       ../mux-name/mux-name.sh
-      ../../modules/shell/zellij.kdl
-      ../../modules/shell/zellij-layout-guiom.kdl
+      ../tern-sessions/src
+      ../tern-sessions/Cargo.toml
+      ../../modules/zellij/zellij.kdl
+      ../../modules/zellij/zellij-layout-guiom.kdl
     ];
   };
   cargoRoot = "pkgs/reviews";
@@ -48,7 +52,8 @@ rustPlatform.buildRustPackage {
     zellij-sessions
     git
     util-linux
-  ];
+  ]
+  ++ lib.optionals (stdenv.hostPlatform.system == "x86_64-linux") [ tern-terminal ];
   env.WT_BIN = lib.getExe wt;
 
   nativeBuildInputs = [ makeWrapper ];

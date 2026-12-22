@@ -57,7 +57,8 @@ let
           lock_after_seconds = 5 * 60;
         };
       };
-      sessions = null;
+      # wt's sessions, then Tern's others.
+      sessions = if config.work.enable then { wt = lib.getExe pkgs.wt; } else { };
       power.systemctl = "${pkgs.systemd}/bin/systemctl";
       files = {
         roots = [ home ];

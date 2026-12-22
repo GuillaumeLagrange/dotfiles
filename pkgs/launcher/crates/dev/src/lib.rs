@@ -1,4 +1,4 @@
-//! zellij sessions, PRs to review and files.
+//! wt and Tern sessions, PRs to review and files.
 
 use launcher_core::{Ctx, Mode, Source};
 
@@ -14,7 +14,7 @@ pub use sessions::Sessions;
 pub fn sources(ctx: &Ctx) -> anyhow::Result<Vec<Box<dyn Source>>> {
     let mut sources: Vec<Box<dyn Source>> = Vec::new();
     if ctx.config.enabled(Mode::Sessions) {
-        sources.push(Box::new(Sessions::new()));
+        sources.push(Box::new(Sessions::new(ctx.section(Mode::Sessions)?)));
     }
     if ctx.config.enabled(Mode::Reviews) {
         sources.push(Box::new(Reviews::new(ctx.section(Mode::Reviews)?)));

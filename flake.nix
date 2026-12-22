@@ -62,6 +62,7 @@
         # Groups: modules.nixos.<name> and modules.homeManager.<name>
         ./modules/core
         ./modules/shell
+        ./modules/zellij
         ./modules/desktop
         ./modules/work
         ./modules/laptop.nix

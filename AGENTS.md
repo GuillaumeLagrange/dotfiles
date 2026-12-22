@@ -130,9 +130,9 @@ Rules:
 | ------------------ | ------------------------------------- | ----------------- |
 | `work-laptop`      | core shell desktop work work-desktop | —                 |
 | `personal-desktop` | core shell desktop                    | —                 |
-| `server`           | core shell                            | `.#guillaume`     |
-| `codspeed-mac`     | core shell work                       | `.#codspeed`      |
-| `cloud`            | core shell work                       | `.#headless` (impure: user and system from the environment, see `scripts/bootstrap-headless.sh`) |
+| `server`           | core shell zellij                            | `.#guillaume`     |
+| `codspeed-mac`     | core shell work zellij                       | `.#codspeed`      |
+| `cloud`            | core shell work zellij                       | `.#headless` (impure: user and system from the environment, see `scripts/bootstrap-headless.sh`) |
 
 ### Hosts (`hosts/`)
 
@@ -176,20 +176,24 @@ turns them on.
 
 #### `shell`
 
-The terminal on any machine: zsh, git, fzf, atuin, editors and language servers, tmux, and zellij with its
-helpers (`zsm`, `zsk`, the rename and close keybinds' scripts, `omp-fixit`). Also:
+The terminal on any machine: zsh, git, fzf, atuin, editors and language servers, tmux. Also:
 
-- `ai.nix`: links the omp config of `ai/omp` into `~/.omp/agent`
+- `ai.nix`: links the omp config of `ai/omp` into `~/.omp/agent`; `omp-fixit`
 - clangd user config (`~/.config/clangd/config.yaml`): `*.bpf.c`/`*.bpf.h` get the flags libbpf-cargo compiles
   them with (`--target=bpf`, `__TARGET_ARCH_*`, vmlinux.h from `libbpf/vmlinux.h`, libbpf headers)
-- `self.lib.zellijAccent "<base16 slot>"`: a module that recolours zellij's accent, so a session on another
-  machine is told apart
+
+#### `zellij`
+
+The multiplexer of a machine without a screen, reached over ssh: zellij, its helpers (`zsm`, `zsk`, the rename and
+close keybinds' scripts) and omp-panel. `self.lib.zellijAccent "<base16 slot>"` is a module that recolours its
+accent, so a session on another machine is told apart. `ai/omp/extensions` and `nvim/` are linked from the working
+tree, whichever generation is active, so they support both multiplexers.
 
 #### `desktop`
 
 A machine I sit in front of: the greeter, niri, pipewire, bluetooth, printing, steam and gullywash's binary cache
 (`nix-cache.nix`, password in a hand-written `/etc/nix/netrc`, see `hosts/gullywash/README.md`) on the NixOS
-side; niri's config, the bar and its launcher, firefox, kitty, hyprlock/swayidle and the apps on the home-manager
+side; niri's config, the bar and its launcher, firefox, Tern, hyprlock/swayidle and the apps on the home-manager
 side.
 
 - Greeter (`greeter.nix`): greetd runs Noctalia Greeter (from `pkgs.unstable`, set up by hand: unstable's
@@ -243,25 +247,31 @@ side.
   passwords (behind a PIN kept in the Secret Service, chosen on first use and asked again 5 minutes after the
   panel left the mode; Proton Pass through `pass-cli`, which needs one `pass-cli login`; 1Password through
   `op` on work hosts, listed only while `op` is let in without a prompt, else an "Unlock 1Password" row
-  prompts), Mod+\ zellij sessions (zsm's picker: Enter focuses the session's window or opens one, Alt+Enter a
-  new window, Ctrl+R restarts, Shift+Delete deletes, Alt+C picks its colour, an unknown name creates),
+  prompts), Mod+\ sessions (wt's, then Tern's others:
+  Enter focuses the session's window or opens one, Ctrl+R restarts, Shift+Delete ends it, Alt+C picks its colour, an
+  unknown name creates),
   Mod+Shift+O files, Mod+Escape
   power (sleep, hibernate, reboot, power off; Mod+Shift+Escape is niri's shortcut-inhibit toggle), and on work
   hosts Mod+Shift+\ PRs. In the panel, `/name ` or `/short ` switches mode, Ctrl+N/Ctrl+P move, Ctrl+K lists
   the row's actions. Firefox's tabs come from the TabCtl extension, installed in every profile by policy, and
   its native host (`pkgs/tabctl/`), over D-Bus.
-- zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
-  palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
-  lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It
-  shows as the session's zellij accent (a `session-<colour>` theme: stylix's with `zellijAccent`'s three
-  slots recoloured), as a border on its terminal windows (window rules in `~/.local/state/zellij-sessions/niri.kdl`,
-  an optional `include` at the end of niri's config), and as a dot on the bar's strip blocks and workspace map.
-  The registry (`~/.local/state/zellij-sessions/sessions.json`: name, colour, folded, in display order) is the
-  only state; the rest is derived from it on every change. zellij only takes a theme when its server starts,
-  so a session is started on a config of its own (`zellij-sessions config NAME`: zellij's config plus its
-  `theme`), which `zellij-attach`, wt and `reviews open` pass with `--config`; zellij live-reloads that file, so a
-  recolour reaches a running session. Sessions started before have no such config: they get theirs once
-  restarted, and their windows' border and dot meanwhile.
+- Tern (`tern/`, `pkgs/tern/`, `pkgs/tern-sessions/`): terminal and multiplexer. Each named session is a Tern of
+  its own, with its own daemon, settings directory and window (`~/.local/state/tern-sessions/<name>/`): Tern ends
+  a window's sessions when it closes while another window of the same daemon is open. Closing a window therefore
+  detaches, and the session comes back as it was, after a reboot too (Tern saves it beside its socket, so the
+  socket is not in `/run`). A session is a wt session (the file system decides; `wt <id>` opens a tab per member),
+  the main checkout, or an ad-hoc one named in a directory (`tern-sessions open --cwd DIR NAME`, or an unknown name
+  in the launcher). Mod+\ or `Ctrl+b w` picks one. `wt rm` ends its Tern session; ending one in the launcher
+  keeps wt's files. A plain terminal (Mod+Return, `xdg-terminal-exec`) is `tern-sessions terminal`, gone once closed.
+  `settings.json` is linked out of the store, since Tern's settings page writes it; its keybinds are zellij's
+  `Ctrl+b` prefix and `Alt` binds. `plugin/` titles windows `<session> | <tab>`, by which niri's rules, the bar and
+  `tern-sessions` find them: Tern has one app id, `so.stencil.tern`. It takes server-side decorations
+  (`system_title_bar`): with its own, it rounds its corners and niri paints the border's colour behind it. Its
+  `opacity` stacks over three layers: 72 lets 5% of the desktop through a pane. Each session gets a colour of the palette in
+  `tern/default.nix`, changed from the launcher (Alt+C): its Tern accent, its window border
+  (`tern-sessions/niri.kdl`, an optional `include` at the end of niri's config) and its dot in the bar.
+  `~/.config/tern-sessions/config.json` marks a machine as using Tern: without it `wt`, `reviews` and `omp-fixit`
+  use zellij.
 - `commands.nix`: the commands the desktop's parts share (lock, screenshot and screen recording, the terminal,
   calls into the bar). Not a module: parts `import` it.
 
@@ -309,12 +319,11 @@ is patched to draw kitty graphics unicode placeholders (`U=1`, snacks.nvim's inl
 zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a release ships it).
 
 - `wt/`: feature-scoped multi-repo workspaces (see its README). Installed by the `work` group.
-- `omp-panel/`: the floating picker (zellij normal-mode `a`, or niri `Mod+A`/`Mod+BackSpace` in its own
-  floating kitty window, app-id `omp-panel`) over every omp in every zellij session, fed by
+- `omp-panel/`: the floating picker (zellij normal-mode `a`; Tern shows its agents itself) over every omp in every zellij session, fed by
   `ai/omp/extensions/omp-panel.ts`. On the left, one tree: every live session (its colour dot, the rollup of
   its omps), its omps under it. `J`/`K` reorder the selected row's session, space folds it (its omps leave the
   list, Tab skips them; `h`/`l` fold, unfold and move between a session and its omps), `c`/`C` cycle its
-  colour (`zellij-sessions`' registry, shared with niri and the bar). Enter on an omp jumps to it, on a
+  colour (`zellij-sessions`' registry). Enter on an omp jumps to it, on a
   session opens it. Per omp: state and time in it, title, tab, the running tool while working, else the start
   of its last reply. On the right, framed in the session's colour, the selected omp's conversation (on a
   session, its first omp's), read from the tail of its session file along the current branch (tool runs
@@ -361,6 +370,9 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   `tests/review.rs` drives `reviews open` headless against real git, wt and zellij, in a fixture with its own
   `XDG_RUNTIME_DIR`, stubbing `zellij-attach`, `notify-send` and `gh`, in the package's build (wt from
   `WT_BIN`, the package; locally built from `pkgs/wt/`).
+- `tern/`: Tern's release build, as `pkgs.tern-terminal` (nixpkgs' `tern` is another program)
+- `tern-sessions/`: a Tern per session, and their colours (see the desktop group above); `wt`, `reviews` and the
+  launcher open sessions through its library
 - `launcher/`: the launcher's daemon (see the desktop group above and its AGENTS.md)
 - `tabctl/`: TabCtl's CLI and native messaging host (slastra/tabctl), which the launcher's browser mode reads
 - `niri-state/`: the niri IPC tap the bar reads its layout model from (see its AGENTS.md)
@@ -462,8 +474,7 @@ Standalone Neovim configuration with:
   when it ran (keys typed, cmdline history, messages, windows, config and cwd repo state, `add_context`
   providers under `extra`) written to `~/.local/state/nvim/fixit/`. Without text, a float takes it. The omp
   side is editor-agnostic: `omp-fixit [-s SESSION] [-c FILE] NAME DIR PROMPT` (`modules/shell/omp-fixit.sh`)
-  starts `omp --auto-approve` in its own tab of the background zellij session `fixit` (attach to watch, or
-  pick it in omp-panel); `ai/omp/extensions/fixit.ts` titles the omp session after NAME, and makes fixit
+  starts `omp --auto-approve` in its own tab of the background session `fixit` (open it to watch); `ai/omp/extensions/fixit.ts` titles the omp session after NAME, and makes fixit
   omps in the same git repo take turns: tools only run while the omp holds the repo's flock
   (`~/.local/state/omp-fixit/locks/`), taken on its turn's first tool call and released when the turn ends; a
   blocked omp calls `fixit_lock` to wait.

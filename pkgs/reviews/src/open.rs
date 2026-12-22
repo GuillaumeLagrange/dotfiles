@@ -1,4 +1,4 @@
-//! Opens a PR in zellij: one to review in a tab `<repo>#<number>` of the
+//! Opens a PR in Tern, or in zellij on a machine without it: one to review in a tab `<repo>#<number>` of the
 //! `reviews` wt session, one of mine on its repo's tab of the wt session holding
 //! its branch, else of the main checkout's session.
 
@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
+use wt_core::tern::{self, Tern};
 use wt_core::zellij;
 
 pub enum Pick {
@@ -285,8 +286,44 @@ fn shell_pane(session: &str, tab: Option<u32>) -> Result<(u32, u32)> {
     }
 }
 
+/// Tern lays a session out with no window on it, so the PR's tab is there when one opens.
+fn open_in_tern(tern: &Tern, t: &Target) -> Result<()> {
+    let session = t.session.as_str();
+    tern.start(session, &t.root)?;
+    if t.members {
+        wt(&["tabs", session])?;
+    }
+    let tabs = tern.tabs(session)?;
+    let found = match &t.kind {
+        Kind::Review { tab } => tabs.iter().find(|x| x.name == *tab),
+        Kind::Mine { .. } => tern::tab_of(&tabs, &t.repo),
+    };
+    let block = match (found.and_then(|tab| tab.blocks.first()), &t.kind) {
+        (Some(&block), _) => block,
+        (None, Kind::Mine { dir }) => {
+            tern.new_tab(session, dir, &zellij::tab_name(dir, &t.repo), &[])?
+        }
+        (None, Kind::Review { tab }) => {
+            let cmd = ["zsh", "-i", "-c", CHECKOUT, "zsh", &t.repo, &t.url];
+            let block = tern.new_tab(session, &t.root, tab, &cmd)?;
+            // Another PR of the repo shares its worktree.
+            let prefix = format!("{}#", t.repo);
+            for stale in tabs.iter().filter(|x| x.name.starts_with(&prefix)) {
+                tern.close_tab(session, stale)?;
+            }
+            block
+        }
+    };
+    tern.focus(session, block)?;
+    tern.show(session)
+}
+
 fn open(pick: Pick) -> Result<std::convert::Infallible> {
     let t = target(pick)?;
+    if let Some(tern) = Tern::configured() {
+        open_in_tern(&tern, &t)?;
+        std::process::exit(0);
+    }
     let session = t.session.as_str();
 
     // Outside a pane: zellij refuses to start a session from inside one, and

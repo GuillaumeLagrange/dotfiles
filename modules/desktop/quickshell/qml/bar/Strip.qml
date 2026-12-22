@@ -175,7 +175,7 @@ Item {
 
                         // The app's own icon, in its own colours (an image rather than a
                         // glyph centres exactly when scaled), then a dot in the colour of
-                        // the zellij session the column's terminal shows; centred as a pair.
+                        // the Tern session the column's window shows; centred as a pair.
                         Row {
                             anchors.centerIn: parent
                             spacing: 3
