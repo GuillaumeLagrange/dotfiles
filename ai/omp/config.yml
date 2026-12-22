@@ -3,11 +3,11 @@
 # toggle from the UI must live there, not here, or the toggle is shadowed.
 setupVersion: 3
 modelRoles:
-  default: anthropic/claude-opus-5-5
-  advisor: anthropic/claude-opus-5-5:off
-  task: anthropic/claude-opus-5-5:low
-  slow: anthropic/claude-opus-5-5:xhigh
-  smol: anthropic/claude-opus-5-5:low
+  default: anthropic/claude-opus-5-6
+  advisor: anthropic/claude-opus-5-6:off
+  task: anthropic/claude-opus-5-6:low
+  slow: anthropic/claude-opus-5-6:xhigh
+  smol: anthropic/claude-opus-5-6:low
 theme:
   dark: dark-gruvbox
 symbolPreset: nerd

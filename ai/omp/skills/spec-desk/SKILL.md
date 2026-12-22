@@ -45,8 +45,9 @@ its `label` and `href`), converting them when pulling from Linear; keep the tags
 
 A projection's JSON starts with `"protocolVersion": 0` and a `schema` (`architecture/v0`, `graph/v0`,
 `dag/v0`, `database/v0`, `api/v0`…), whose name is the renderer nvim draws it with. Draw it by hand with
-write-spec's `scripts/render-projection.sh <renderer> <name>.png <name>.after.json [<name>.before.json]`
-when Guillaume's nvim is not the one saving it.
+write-spec's `scripts/save-projection.sh <renderer> <name>.cmp.json <name>.after.json [<name>.before.json]`,
+then `projections show --from <name>.cmp.json --png <name>.png`, when Guillaume's nvim is not the one
+saving it.
 
 ## desk.md
 
@@ -81,3 +82,9 @@ Open threads. Long findings go here, never in desk.md. Keep it current; drop wha
 Push and pull only when Guillaume asks. The handoff is spec.md without its front matter, its local
 image links replaced by uploads (write-spec's rules apply). Refresh `linear-snapshot.md` after each
 push.
+
+While desk.md holds cards, the handoff opens with a `## 🚧 WIP: open points` section, before the
+summary: one bullet per card, its question and options in a line or two, then a `---` line (without
+it, Linear merges these bullets into the summary's list). It marks the spec as work
+in progress; once desk.md is empty, the push leaves it out and the spec is ready for review. The
+section lives only in the handoff, never in spec.md.

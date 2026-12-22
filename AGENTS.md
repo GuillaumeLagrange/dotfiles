@@ -443,8 +443,9 @@ Standalone Neovim configuration with:
   open, `za` on the header toggles them (it wraps the treesitter foldexpr).
   `nvim/lua/md_nav.lua`: `<leader>so` picks a section (fuzzy on the heading path, previewed in place).
   `nvim/lua/md_diagrams.lua`: saving `diagrams/<name>.after.json`
-  redraws `<name>.png` with write-spec's `render-projection.sh` (`projections` from `pkgs/projections`),
-  then drops snacks' image cache, keyed by path.
+  redraws `<name>.png` with write-spec's `save-projection.sh` and `projections` (`pkgs/projections`).
+  It also polls every PNG shown and, when one changes on disk, drops snacks' image and size caches,
+  keyed by path.
 - Specs (`nvim/lua/spec`): a spec is the description of a Linear issue. `:Spec COD-123` writes it to
   `~/.local/state/nvim/specs/COD-123.md` (with `.base`, the version pulled) and opens it with its
   unresolved review threads as diagnostics on the text they quote. `:SpecPush` pushes with

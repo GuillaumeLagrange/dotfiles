@@ -5,10 +5,10 @@
 
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "projections";
-  version = "0.8.0";
+  version = "0.11.0";
   src = fetchurl {
     url = "https://github.com/githubnext/projections/releases/download/v${finalAttrs.version}/gh-projections-linux-amd64";
-    hash = "sha256-d3DUQCw1ZzAdPBDEDRW/05as0ySVRy1AkYgSz7J1CZs=";
+    hash = "sha256-Usn+qa2wBLCdJhowtBmaxgCZSK5qCGBLmhVxRBJQTws=";
   };
   dontUnpack = true;
   installPhase = ''

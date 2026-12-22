@@ -2,8 +2,9 @@
 -- - a mermaid block stays drawn while the cursor is in it; `<leader>ug` swaps the buffer's diagrams
 --   for their source and back;
 -- - projections drawn from hand-written extractions: saving `diagrams/<name>.after.json` redraws
---   `diagrams/<name>.png`, a diff against `<name>.before.json` when it exists, and refreshes the
---   images of the markdown buffers. The renderer is the schema's name (`architecture/v0`).
+--   `diagrams/<name>.png` from the `<name>.cmp.json` it saves, a diff against `<name>.before.json`
+--   when it exists. The renderer is the schema's name (`architecture/v0`);
+-- - a PNG that changes on disk, whoever redraws it, is redrawn in the markdown buffers.
 
 local M = {}
 
@@ -65,7 +66,20 @@ function M.toggle_source()
   vim.api.nvim_exec_autocmds('WinScrolled', { buffer = buf })
 end
 
-local RENDER_SCRIPT = vim.fn.expand('~/codspeed/platform/.agents/skills/write-spec/scripts/render-projection.sh')
+local SAVE_SCRIPT = vim.fn.expand('~/codspeed/platform/.agents/skills/write-spec/scripts/save-projection.sh')
+
+-- Arguments: the save script, <name>'s path, then the renderer and extractions. `projections` never
+-- overwrites an image, so it draws into a fresh folder.
+local RENDER_COMMAND = [[
+set -euo pipefail
+save_script=$1 base=$2 renderer=$3
+shift 3
+"$save_script" "$renderer" "$base.cmp.json" "$@" >/dev/null
+work_dir=$(mktemp -d)
+trap 'rm -rf "$work_dir"' EXIT
+projections show --from "$base.cmp.json" --png "$work_dir/image.png" >/dev/null
+mv -f "$work_dir/image.png" "$base.png"
+]]
 
 -- snacks keys images by file path, so a redrawn PNG needs its cache and placements dropped.
 local function refresh_images()
@@ -78,6 +92,45 @@ local function refresh_images()
   end
 end
 
+local PNG_POLL_MS = 1000
+local png_watchers = {} ---@type table<string, uv.uv_fs_poll_t>
+
+local function watch_png(path)
+  if png_watchers[path] then
+    return
+  end
+  local watcher = assert(vim.uv.new_fs_poll())
+  png_watchers[path] = watcher
+  watcher:start(path, PNG_POLL_MS, function(err)
+    -- An error is a missing file: the poll reports it again once it is back.
+    if not err then
+      vim.schedule(refresh_images)
+    end
+  end)
+end
+
+-- snacks caches a PNG's size on disk by path: a size older than the PNG is dropped, or a redrawn
+-- image would be stretched to its former size, even after a restart.
+local function reload_changed_pngs()
+  local Convert = require('snacks.image.convert')
+  local convert = Convert.convert
+  function Convert.convert(opts)
+    local conversion = convert(opts)
+    local png = conversion.file == conversion.src and vim.uv.fs_stat(conversion.src)
+    if png then
+      watch_png(conversion.src)
+      for _, step in ipairs(conversion.steps) do
+        local size = step.name == 'identify' and vim.uv.fs_stat(step.file)
+        if size and size.mtime.sec <= png.mtime.sec then
+          vim.uv.fs_unlink(step.file)
+          step.done = false
+        end
+      end
+    end
+    return conversion
+  end
+end
+
 local function render(after_path)
   local ok, extraction = pcall(vim.json.decode, table.concat(vim.fn.readfile(after_path), '\n'))
   local renderer = ok and type(extraction.schema) == 'string' and extraction.schema:match('^([%w-]+)/')
@@ -85,16 +138,15 @@ local function render(after_path)
     return vim.notify('projection: no `schema` in ' .. after_path, vim.log.levels.ERROR)
   end
   local base = after_path:gsub('%.after%.json$', '')
-  local cmd = { RENDER_SCRIPT, renderer, base .. '.png', after_path }
+  local cmd = { 'bash', '-c', RENDER_COMMAND, 'render', SAVE_SCRIPT, base, renderer, after_path }
   if vim.uv.fs_stat(base .. '.before.json') then
     cmd[#cmd + 1] = base .. '.before.json'
   end
   vim.system(cmd, { text = true }, function(res)
     vim.schedule(function()
       if res.code ~= 0 then
-        return vim.notify('projection: ' .. vim.trim(res.stderr), vim.log.levels.ERROR)
+        vim.notify('projection: ' .. vim.trim(res.stderr), vim.log.levels.ERROR)
       end
-      refresh_images()
     end)
   end)
 end
@@ -105,6 +157,7 @@ function M.setup()
     keep_charts_drawn()
     hide_chart_source()
     filter_charts()
+    reload_changed_pngs()
   end)
   vim.keymap.set('n', '<leader>ug', M.toggle_source, { desc = 'Toggle diagram source' })
   vim.api.nvim_create_autocmd('BufWritePost', {
