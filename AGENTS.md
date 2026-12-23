@@ -257,6 +257,7 @@ side.
   `gibus-open [--new] [SESSION]` (Mod+Shift+Return on `main`, and what the launcher's sessions mode runs)
   focuses the window showing a session or opens one, in the session's colour of `zellij-sessions`. Not ported
   yet: omp-panel, wt, reviews and the bar's review tab know zellij alone.
+  omp draws itself there; `tspane` is only for nvim's markdown page.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
   palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
   lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It
