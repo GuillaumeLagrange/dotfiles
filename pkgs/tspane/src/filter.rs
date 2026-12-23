@@ -56,6 +56,11 @@ impl Filter {
     }
 }
 
+/// Whether a sequence changes the kitty keyboard flags (`CSI > u`, `CSI < u`, `CSI = u`).
+pub fn sets_keys(sequence: &[u8]) -> bool {
+    matches!(sequence, [0x1b, b'[', b'<'..=b'>', .., b'u'])
+}
+
 /// The length and kind of the escape sequence `bytes` starts with; `None` while it is unfinished.
 fn sequence(bytes: &[u8]) -> Option<(usize, Kind)> {
     match *bytes.get(1)? {

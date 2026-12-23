@@ -711,6 +711,27 @@ fn printed(name: &str, program: &str) -> String {
 }
 
 #[test]
+fn a_page_keeps_the_keyboard_the_program_asked_for() {
+    let page =
+        |verb: &str, body: Value| format!("printf '\\033_tsp;{verb};%s\\033\\\\' '{body}'\n");
+    let program = [
+        "printf '\\033[>5u'\n".into(),
+        page("o", json!({"id": "s", "mode": "inline"})),
+        "sleep 1; printf '\\033[<u'; sleep 1\n".into(),
+        page("x", json!({"sf": "s"})),
+    ];
+    let out = printed("keys", &program.concat());
+    let (before, rest) = out.split_once("\x1b[?1049h").expect("a page");
+    let (during, after) = rest.split_once("\x1b[?1049l").expect("its end");
+    assert!(before.contains("\x1b[>5u"), "{before:?}");
+    let set = during.find("\x1b[=5;1u").expect("the page's flags");
+    assert!(during[set..].contains("\x1b[=0;1u"), "{during:?}");
+    // The pop is for the screen that had the push.
+    assert!(!during.contains("\x1b[<u"), "{during:?}");
+    assert!(after.contains("\x1b[<u"), "{after:?}");
+}
+
+#[test]
 fn a_page_in_a_pane_is_cells_on_images_and_leaves_nothing() {
     let message =
         |verb: &str, body: Value| format!("printf '\\033_tsp;%s;%s\\033\\\\' {verb} '{body}'\n");
