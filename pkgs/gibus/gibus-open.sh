@@ -16,6 +16,11 @@ if [[ -z "$new" ]]; then
   fi
 fi
 
+# One of another machine, HOST/SESSION: neither wt nor zellij-sessions knows it.
+if [[ "$session" == */* ]]; then
+  exec gibus attach "$session"
+fi
+
 # A session wt knows runs in its workspace, with a tab for each member.
 if command -v wt >/dev/null && wt path --exact "$session" >/dev/null 2>&1; then
   wt tabs "$session" >/dev/null

@@ -260,6 +260,8 @@ side.
   zellij alone: in gibus its place is taken by the overview (`Ctrl b a` or `Alt a`), every omp of every session
   live on a card, from the state `ai/omp/extensions/omp-panel.ts` gives (`gibus agent`). Tests that need a gibus take `GIBUS_BIN`, else the checkout's build: the packages' builds, which
   have neither, leave them out (`pkgs/wt/crates/cli/tests/gibus.rs`, `pkgs/reviews/tests/review.rs`).
+  `gibus attach gullywash/main` (or `gibus-open`, given the same) is a session of gullywash over ssh, found again
+  when the connection drops; `to-host.sh gullywash` in the checkout puts gibus there, after each update.
   omp draws itself there; `tspane` is only for nvim's markdown page.
   `ai/omp/extensions/gibus.ts` tells it each omp's session (`gibus resume`), which a session opened again after a
   reboot or a `gibus stop` runs in its pane.
