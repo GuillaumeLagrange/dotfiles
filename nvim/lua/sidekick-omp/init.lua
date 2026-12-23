@@ -334,14 +334,15 @@ function M:start()
   -- OMP_NVIM_BRIDGE_HOLD: the omp holds what is typed in its pane until the
   -- release sent after the queue, so it lands after the text sent meanwhile.
   -- An interactive zsh that runs its chpwd hooks as if it had just cd-ed here:
-  -- direnv loads the flake devshell and fnm switches node.
+  -- direnv loads the flake devshell and fnm switches node. No exec: omp may be
+  -- a function there (modules/desktop/omp.zsh).
   vim.list_extend(cmd, {
     'env',
     'OMP_NVIM_BRIDGE_HOLD=1',
     'zsh',
     '-i',
     '-c',
-    'for f in $chpwd_functions; do "$f"; done; exec "$@"',
+    'for f in $chpwd_functions; do "$f"; done; "$@"',
     'zsh',
   })
   vim.list_extend(cmd, self.tool.cmd)

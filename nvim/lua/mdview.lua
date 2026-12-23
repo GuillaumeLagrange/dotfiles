@@ -834,7 +834,7 @@ local function open(buf, win, source)
   local group = vim.api.nvim_create_augroup('mdview' .. win, { clear = true })
   self.surface = require('surface').open({
     win = win,
-    surface = { id = SURFACE, mode = 'screen', font = 'sans' },
+    surface = { id = SURFACE, mode = 'screen', font = 'sans', role = 'mdview' },
     css = CSS,
     on_event = function(event)
       self:on_event(event)

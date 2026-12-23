@@ -403,9 +403,11 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   under a headless sway, the embedded one through a nested niri (`niri -c` with an `output "winit"` at
   scale 1.6), driven by wtype and a virtual pointer inside it
 - `tspane/`: draws the Tern Surface Protocol (https://docs.stencil.so/tern/protocol/index.html) with kitty
-  graphics, on the GPU, through zellij. `tspane COMMAND` wraps a program that speaks it (`tspane omp`): its
-  text passes through untouched. `tspane --embed ID` draws for a host that lays the cells out itself, which
-  nvim does (`nvim/lua/surface.lua`). Such a page is an image per row of cells, told apart by its pixels: a row
+  graphics, on the GPU, through zellij. `tspane COMMAND` wraps a program that speaks it: its text passes
+  through untouched. The GPU opens before the program starts, as omp waits 250 ms for an answer. On desktops
+  zsh's `omp` is a function that runs it so (`modules/desktop/omp.zsh`, `command omp` for the text UI), which
+  the omps nvim opens go through too; fixit's stay in text. `tspane --embed ID` draws for a host that lays the cells out itself, which
+  nvim does (`nvim/lua/surface.lua`). A page is an image per row of cells, told apart by its pixels: a row
   scrolled or seen before is not sent again, so the page scrolls by whole rows; that is what keeps zellij and
   kitty able to follow in fullscreen, so check a change to it with `nvim/tests/scroll_bench.py`, which counts
   the pictures the screen shows (frames sent say nothing of that). Without a GPU it leaves the program to its

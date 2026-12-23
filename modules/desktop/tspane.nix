@@ -1,5 +1,5 @@
 # tspane (pkgs/tspane) in the desktop's colours and fonts: the markdown page of nvim/lua/mdview.lua,
-# and `tspane omp`.
+# and omp, which the shell runs through it (omp.zsh).
 {
   config,
   lib,
@@ -17,6 +17,8 @@ in
   _class = "homeManager";
 
   home.packages = [ pkgs.tspane ];
+
+  programs.zsh.initContent = builtins.readFile ./omp.zsh;
 
   xdg.configFile."tspane/style.css".text = ''
     :root {
@@ -59,15 +61,15 @@ in
       --fig-muted: ${c.base04};
     }
 
-    /* Markdown, sized as a page rather than a terminal. */
-    .sf-sans.sf-region.sf-region.sf-region .sf-md .md {
+    /* nvim's markdown page, sized as one rather than as a terminal. */
+    .sf-region[data-surface="mdview"].sf-region.sf-region .sf-md .md {
       line-height: 20px;
       h1 { font-size: 22px; line-height: 28px; font-weight: 650; margin: 18px 0 2px; }
       h2 { font-size: 19px; line-height: 25px; font-weight: 650; margin: 16px 0 2px; }
       h3 { font-size: 16px; line-height: 22px; font-weight: 650; margin: 10px 0 0; }
       h4 { font-size: 14px; line-height: 20px; font-weight: 650; margin: 6px 0 0; color: var(--t2); }
     }
-    .sf-sans.sf-region.sf-region.sf-region .sf-section-head .sf-md .md :is(h1, h2, h3, h4, p) {
+    .sf-region[data-surface="mdview"].sf-region.sf-region .sf-section-head .sf-md .md :is(h1, h2, h3, h4, p) {
       font-size: 14px;
       line-height: 20px;
       margin: 0;
