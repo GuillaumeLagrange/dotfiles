@@ -1,10 +1,12 @@
 // zellij's keybinds (modules/shell/zellij.kdl), as far as gibus has what they do. Free until it
-// does: floating panes (Alt o, pane w and e), search (scroll f), the scrollback in an editor
-// (scroll e), renaming a pane (pane c), and in normal mode the popups u, a, z and w.
+// does: search (scroll f), the scrollback in an editor (scroll e), renaming a pane (pane c), and in
+// normal mode the popups u, a, z and w.
 
 default-mode "locked"
 // What Alt [ and Alt ] go through; new panes take their place in the first.
 presets "main" "halves"
+// Two fingers go as far as they did in kitty and zellij.
+touchpad-speed 3
 
 keybinds {
     locked {
@@ -30,6 +32,8 @@ keybinds {
         bind "r" { split "right"; mode "locked"; }
         bind "d" { split "down"; mode "locked"; }
         bind "x" { close; mode "locked"; }
+        bind "w" { toggle-floats; mode "locked"; }
+        bind "e" { lift; mode "locked"; }
         bind "o" { close-others; mode "locked"; }
         bind "f" { zoom; mode "locked"; }
         bind "p" { mode "normal"; }
@@ -108,6 +112,7 @@ keybinds {
         bind "Alt k" { focus "up"; }
         bind "Alt l" { focus "right"; }
         bind "Alt n" { new-pane; }
+        bind "Alt o" { toggle-floats; }
         bind "Alt f" { zoom; }
         bind "Alt [" { preset "previous"; }
         bind "Alt ]" { preset "next"; }
