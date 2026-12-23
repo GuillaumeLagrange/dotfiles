@@ -250,6 +250,10 @@ side.
   hosts Mod+Shift+\ PRs. In the panel, `/name ` or `/short ` switches mode, Ctrl+N/Ctrl+P move, Ctrl+K lists
   the row's actions. Firefox's tabs come from the TabCtl extension, installed in every profile by policy, and
   its native host (`pkgs/tabctl/`), over D-Bus.
+- gibus (`gibus.nix`, `gibus.kdl`): the config of my own terminal and multiplexer, meant to replace kitty and
+  zellij (private repo `GuillaumeLagrange/gibus`, checked out at `~/projects/gibus` and run from its
+  `target/release`; its README has the config's format). The keybinds are zellij's
+  (`modules/shell/zellij.kdl`), so a key changed in one is changed in the other; `gibus check` finds mistakes.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
   palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
   lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It

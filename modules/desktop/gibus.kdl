@@ -1,0 +1,142 @@
+// zellij's keybinds (modules/shell/zellij.kdl), as far as gibus has what they do. Free until it
+// does: floating panes (Alt o, pane w and e), search (scroll f), the scrollback in an editor
+// (scroll e), renaming a pane (pane c), and in normal mode the popups u, a, z and w.
+
+default-mode "locked"
+// What Alt [ and Alt ] go through; new panes take their place in the first.
+presets "main" "halves"
+
+keybinds {
+    locked {
+        bind "Ctrl b" { mode "normal"; }
+        bind "Ctrl Shift c" { copy; }
+        bind "Ctrl Shift v" { paste; }
+    }
+    normal {
+        bind "c" { new-tab; mode "locked"; }
+        bind "{" { swap "previous"; mode "locked"; }
+        bind "}" { swap "next"; mode "locked"; }
+        bind "f" { zoom; mode "locked"; }
+        // Back to the name of its directory.
+        bind "n" { rename-tab ""; mode "locked"; }
+    }
+    pane {
+        bind "left" "h" { focus "left"; }
+        bind "down" "j" { focus "down"; }
+        bind "up" "k" { focus "up"; }
+        bind "right" "l" { focus "right"; }
+        bind "tab" { focus "next"; }
+        bind "n" { new-pane; mode "locked"; }
+        bind "r" { split "right"; mode "locked"; }
+        bind "d" { split "down"; mode "locked"; }
+        bind "x" { close; mode "locked"; }
+        bind "o" { close-others; mode "locked"; }
+        bind "f" { zoom; mode "locked"; }
+        bind "p" { mode "normal"; }
+    }
+    tab {
+        bind "left" "up" "h" "k" { tab "previous"; }
+        bind "right" "down" "l" "j" { tab "next"; }
+        bind "tab" { tab "last"; }
+        bind "1" { tab 1; mode "locked"; }
+        bind "2" { tab 2; mode "locked"; }
+        bind "3" { tab 3; mode "locked"; }
+        bind "4" { tab 4; mode "locked"; }
+        bind "5" { tab 5; mode "locked"; }
+        bind "6" { tab 6; mode "locked"; }
+        bind "7" { tab 7; mode "locked"; }
+        bind "8" { tab 8; mode "locked"; }
+        bind "9" { tab 9; mode "locked"; }
+        bind "[" { break "left"; mode "locked"; }
+        bind "]" { break "right"; mode "locked"; }
+        bind "b" { break; mode "locked"; }
+        bind "n" { new-tab; mode "locked"; }
+        bind "r" { rename-tab; mode "locked"; }
+        bind "o" { close-other-tabs; mode "locked"; }
+        bind "x" { close-tab; mode "locked"; }
+        bind "t" { mode "normal"; }
+    }
+    resize {
+        bind "left" "h" { resize "grow" "left"; }
+        bind "down" "j" { resize "grow" "down"; }
+        bind "up" "k" { resize "grow" "up"; }
+        bind "right" "l" { resize "grow" "right"; }
+        bind "H" { resize "shrink" "left"; }
+        bind "J" { resize "shrink" "down"; }
+        bind "K" { resize "shrink" "up"; }
+        bind "L" { resize "shrink" "right"; }
+        bind "+" "=" { resize "grow"; }
+        bind "-" { resize "shrink"; }
+        bind "r" { mode "normal"; }
+    }
+    move {
+        bind "left" "h" { swap "left"; }
+        bind "down" "j" { swap "down"; }
+        bind "up" "k" { swap "up"; }
+        bind "right" "l" { swap "right"; }
+        bind "n" "tab" { swap "next"; }
+        bind "p" { swap "previous"; }
+        bind "m" { mode "normal"; }
+    }
+    scroll {
+        bind "down" "j" { scroll "down"; }
+        bind "up" "k" { scroll "up"; }
+        bind "d" { scroll "half-down"; }
+        bind "u" { scroll "half-up"; }
+        bind "PageDown" "Ctrl f" "right" "l" { scroll "page-down"; }
+        bind "PageUp" "Ctrl b" "left" "h" { scroll "page-up"; }
+        bind "[" { prompt "previous"; }
+        bind "]" { prompt "next"; }
+        bind "y" { copy-output; mode "locked"; }
+        bind "esc" "Ctrl c" { scroll "bottom"; mode "locked"; }
+        bind "s" { mode "normal"; }
+        bind "Alt f" { zoom; }
+        bind "Alt h" { focus "left"; mode "locked"; }
+        bind "Alt j" { focus "down"; mode "locked"; }
+        bind "Alt k" { focus "up"; mode "locked"; }
+        bind "Alt l" { focus "right"; mode "locked"; }
+        bind "Alt left" { move-tab "left"; mode "locked"; }
+        bind "Alt right" { move-tab "right"; mode "locked"; }
+    }
+    session {
+        bind "d" { detach; }
+        bind "o" { mode "normal"; }
+    }
+    shared_among "normal" "locked" {
+        bind "Alt h" { focus "left"; }
+        bind "Alt j" { focus "down"; }
+        bind "Alt k" { focus "up"; }
+        bind "Alt l" { focus "right"; }
+        bind "Alt n" { new-pane; }
+        bind "Alt f" { zoom; }
+        bind "Alt [" { preset "previous"; }
+        bind "Alt ]" { preset "next"; }
+        bind "Alt +" "Alt =" { resize "grow"; }
+        bind "Alt -" { resize "shrink"; }
+        bind "Alt Tab" { tab "next"; }
+        bind "Alt Shift Tab" { tab "previous"; }
+        bind "Alt left" { move-tab "left"; }
+        bind "Alt right" { move-tab "right"; }
+        bind "Alt y" { copy-output; }
+        bind "Alt 1" { tab 1; }
+        bind "Alt 2" { tab 2; }
+        bind "Alt 3" { tab 3; }
+        bind "Alt 4" { tab 4; }
+        bind "Alt 5" { tab 5; }
+        bind "Alt 6" { tab 6; }
+        bind "Alt 7" { tab 7; }
+        bind "Alt 8" { tab 8; }
+        bind "Alt 9" { tab 9; }
+    }
+    shared_except "locked" {
+        bind "Ctrl b" "enter" "esc" { mode "locked"; }
+        // Closes the window: the session goes on, where zellij's Quit ended it.
+        bind "Ctrl q" { detach; }
+    }
+    shared_among "normal" "resize" "tab" "scroll" { bind "p" { mode "pane"; } }
+    shared_among "normal" "resize" "move" { bind "s" { mode "scroll"; } }
+    shared_except "locked" "tab" { bind "t" { mode "tab"; } }
+    shared_except "locked" "session" { bind "o" { mode "session"; } }
+    shared_except "locked" "move" "scroll" { bind "m" { mode "move"; } }
+    shared_except "locked" "resize" "pane" "tab" { bind "r" { mode "resize"; } }
+}

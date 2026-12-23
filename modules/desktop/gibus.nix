@@ -1,0 +1,52 @@
+# gibus's config (GuillaumeLagrange/gibus, a private repo, run from its checkout): zellij's
+# keybinds, in the terminal's colours and font.
+{ config, ... }:
+let
+  c = config.lib.stylix.colors.withHashtag;
+  inherit (config.stylix) fonts opacity;
+in
+{
+  _class = "homeManager";
+
+  xdg.configFile."gibus/config.kdl".text = ''
+    font "${fonts.monospace.name}"
+    font-size ${toString fonts.sizes.terminal}
+    opacity ${toString opacity.terminal}
+    // The surfaces' own colours, those of tspane.
+    style "${config.xdg.configHome}/tspane/style.css"
+    colors {
+        foreground "${c.base05}"
+        background "${c.base00}"
+        cursor "${c.base05}"
+        selection "${c.base03}"
+        accent "${c.base0E}"
+        palette ${
+          builtins.concatStringsSep " " (
+            map (slot: ''"${slot}"'') (
+              with c;
+              [
+                base00
+                base08
+                base0B
+                base0A
+                base0D
+                base0E
+                base0C
+                base05
+                base02
+                base08
+                base0B
+                base0A
+                base0D
+                base0E
+                base0C
+                base07
+              ]
+            )
+          )
+        }
+    }
+
+    ${builtins.readFile ./gibus.kdl}
+  '';
+}

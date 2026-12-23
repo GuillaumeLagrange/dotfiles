@@ -42,6 +42,7 @@
       ./audio.nix
       ./easyeffects.nix
       ./firefox.nix
+      ./gibus.nix
       ./launcher.nix
       ./lock.nix
       ./niri.nix
