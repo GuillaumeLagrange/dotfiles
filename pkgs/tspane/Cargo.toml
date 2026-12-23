@@ -1,0 +1,30 @@
+[package]
+name = "tspane"
+description = "Draws the Tern Surface Protocol inside a zellij pane, with kitty graphics."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64.workspace = true
+bytemuck.workspace = true
+libc.workspace = true
+memchr.workspace = true
+serde_json.workspace = true
+stencil-effects.workspace = true
+stencil-highlight.workspace = true
+stencil-image.workspace = true
+stencil-input.workspace = true
+stencil-kit.workspace = true
+stencil-markdown-view.workspace = true
+stencil-math.workspace = true
+stencil-term.workspace = true
+stencil-termview.workspace = true
+stencil-theme-geist.workspace = true
+stencil-ui.workspace = true
+stencil-color.workspace = true
+tern-surface.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+stencil-image.workspace = true

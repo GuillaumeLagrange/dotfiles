@@ -46,6 +46,7 @@
       ./lock.nix
       ./niri.nix
       ./quickshell
+      ./tspane.nix
       ./zellij-sessions.nix
     ];
 

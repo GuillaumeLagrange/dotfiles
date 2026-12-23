@@ -1,0 +1,71 @@
+--- a/lib/gfx/src/renderer.rs
++++ b/lib/gfx/src/renderer.rs
+@@ -4926,6 +4926,34 @@
+ 		crate::Image { width: w, height: h, pixels }
+ 	}
+ 
++	/// Renders `scene` like [`Self::render_to_premul_rgba`] but reads back only
++	/// what changed since the last side render of this size: each redrawn
++	/// device rect `[x, y, w, h]` with its premultiplied pixels, in row order.
++	/// Empty when nothing changed; `None` when the frame failed.
++	#[cfg(native)]
++	pub fn render_damage(
++		&mut self,
++		gpu: &Gpu,
++		scene: &Scene,
++		glyphs: &mut dyn GlyphSource,
++		size: [u32; 2],
++		scale: f32,
++		clear: Rgba,
++	) -> Option<Vec<([u32; 4], Vec<PremulRgba8>)>> {
++		let (commands, i, rendered) = self.side_render(gpu, scene, glyphs, size, scale, clear)?;
++		let redraw = self.scratch[i].canvas.damage.redraw.clone();
++		self.submit_side_render(gpu, commands, i, rendered);
++		let frame = self.scratch[i].canvas.frame_texture()?;
++		let rects = redraw.unwrap_or_else(|| vec![[0, 0, size[0], size[1]]]);
++		rects
++			.into_iter()
++			.map(|rect| {
++				let texels = gpu.device.try_read_texture(frame, rect)?;
++				Some((rect, PremulRgba8::vec_from_bytes(texels)))
++			})
++			.collect()
++	}
++
+ 	/// Hands the offscreen canvases side renders keep for reuse to the
+ 	/// recycler, which keeps only a few small ones: after one-off exports
+ 	/// (`stencil_ui::picture`) whose sizes no later frame reuses, so their
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -10794,6 +10794,31 @@
+ ]
+ 
+ [[package]]
++name = "tspane"
++version = "0.1.0"
++dependencies = [
++ "base64 0.23.1",
++ "bytemuck",
++ "libc",
++ "memchr",
++ "serde_json",
++ "stencil-color",
++ "stencil-effects",
++ "stencil-highlight",
++ "stencil-image",
++ "stencil-input",
++ "stencil-kit",
++ "stencil-markdown-view",
++ "stencil-math",
++ "stencil-term",
++ "stencil-termview",
++ "stencil-theme-geist",
++ "stencil-ui",
++ "tern-surface",
++ "xxhash-rust",
++]
++
++[[package]]
+ name = "two-face"
+ version = "0.5.2+bat-0.26.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"

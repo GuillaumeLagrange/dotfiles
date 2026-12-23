@@ -402,6 +402,21 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   (`src/tests/embed.rs` in the patch) the embedding. Both paths were checked by hand in kitty + zellij
   under a headless sway, the embedded one through a nested niri (`niri -c` with an `output "winit"` at
   scale 1.6), driven by wtype and a virtual pointer inside it
+- `tspane/`: draws the Tern Surface Protocol (https://docs.stencil.so/tern/protocol/index.html) with kitty
+  graphics, on the GPU, through zellij. `tspane COMMAND` wraps a program that speaks it (`tspane omp`): its
+  text passes through untouched. `tspane --embed ID` draws for a host that lays the cells out itself, which
+  nvim does (`nvim/lua/surface.lua`). Such a page is an image per row of cells, told apart by its pixels: a row
+  scrolled or seen before is not sent again, so the page scrolls by whole rows; that is what keeps zellij and
+  kitty able to follow in fullscreen, so check a change to it with `nvim/tests/scroll_bench.py`, which counts
+  the pictures the screen shows (frames sent say nothing of that). Without a GPU it leaves the program to its
+  own text UI. Style: `~/.config/tspane/style.css`, in stylix's colours (`modules/desktop/tspane.nix`).
+  `TSPANE_LOG=FILE` logs events and frame times.
+  It is a crate of Tern's workspace, whose libraries lay out and draw: the package copies it into the
+  pinned `tern-src` input as `app/tspane`, with `tern.patch` (a `render_damage` in its renderer, and the crate
+  in its lockfile), and builds with the nightly Tern pins, from the `rust-overlay` input (nixpkgs' rustc lacks
+  what it uses). So it has no lockfile here and `just`'s crate loops skip it; to work on it, apply the patch to
+  a Tern checkout, copy the crate there and use cargo. `tests/render.rs` checks the pixels it draws, in the
+  package's build with mesa's software driver (`TSPANE_SOFTWARE=1` allows it).
 - `mdpane/`: `mdpane URL`, a bare WebKitGTK 6 view (no browser around it; the page's console to stdout,
   `MDPANE_INSPECTOR=1` for the inspector), and in `share/mdpane` the page that renders the markdown nvim
   streams to it (`web/`: markdown-it and mermaid 11 pinned from npm in `package.nix`). The nvim side is
