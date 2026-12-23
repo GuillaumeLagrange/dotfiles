@@ -370,6 +370,21 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   `WT_BIN`, the package; locally built from `pkgs/wt/`).
 - `launcher/`: the launcher's daemon (see the desktop group above and its AGENTS.md)
 - `tabctl/`: TabCtl's CLI and native messaging host (slastra/tabctl), which the launcher's browser mode reads
+- `tspane/`: draws the Tern Surface Protocol (https://docs.stencil.so/tern/protocol/index.html) with kitty
+  graphics, on the GPU, through zellij. `tspane COMMAND` wraps a program that speaks it (`tspane omp`): its
+  text passes through untouched. `tspane --embed ID` draws for a host that lays the cells out itself, which
+  nvim does (`nvim/lua/surface.lua`). Such a page is an image per row of cells, told apart by its pixels: a row
+  scrolled or seen before is not sent again, so the page scrolls by whole rows; that is what keeps zellij and
+  kitty able to follow in fullscreen, so check a change to it with `nvim/tests/scroll_bench.py`, which counts
+  the pictures the screen shows (frames sent say nothing of that). Without a GPU it leaves the program to its
+  own text UI. Style: `~/.config/tspane/style.css`, in stylix's colours (`modules/desktop/tspane.nix`).
+  `TSPANE_LOG=FILE` logs events and frame times.
+  It is a crate of Tern's workspace, whose libraries lay out and draw: the package copies it into the
+  pinned `tern-src` input as `app/tspane`, with `tern.patch` (a `render_damage` in its renderer, and the crate
+  in its lockfile), and builds with the nightly Tern pins, from the `rust-overlay` input (nixpkgs' rustc lacks
+  what it uses). So it has no lockfile here and `just`'s crate loops skip it; to work on it, apply the patch to
+  a Tern checkout, copy the crate there and use cargo. `tests/render.rs` checks the pixels it draws, in the
+  package's build with mesa's software driver (`TSPANE_SOFTWARE=1` allows it).
 - `niri-state/`: the niri IPC tap the bar reads its layout model from (see its AGENTS.md)
 - `niri-workspaces/`, `niri-displays/`: see the desktop group above
 - `zellij-attach/`, `mux-name/`: attach to a zellij session by name, and name a tab after a directory; shared

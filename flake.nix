@@ -36,6 +36,17 @@
       url = "github:niri-wm/niri/57fceb56f701c992954fa967fc828f9d378cc004";
       flake = false;
     };
+    # Tern, pinned: pkgs/tspane is a crate of its workspace. Moving it means rebasing
+    # pkgs/tspane/tern.patch and refreshing the package's cargoHash.
+    tern-src = {
+      url = "github:stencil-hq/tern/2d7f51514bd8b850675ddd038fd469289762053a";
+      flake = false;
+    };
+    # The nightly Tern pins, for tspane alone.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   # Every file that defines a module or an output is listed here, so a name leads to

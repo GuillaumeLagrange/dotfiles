@@ -394,7 +394,9 @@
         "nixpkgs": "nixpkgs_2",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "quickshell": "quickshell",
-        "stylix": "stylix"
+        "rust-overlay": "rust-overlay_2",
+        "stylix": "stylix",
+        "tern-src": "tern-src"
       }
     },
     "rust-overlay": {
@@ -410,6 +412,26 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "rev": "1fb104a12a8667045559b2575d6d448ae2fbd99b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_2": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797928851,
+        "narHash": "sha256-pXkQXqGyuZ4H110nYi+pavdaaCNVsfbCxShLK3Ay378=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "89ad41d86bb5421d52198948dcbaf30279c071cc",
         "type": "github"
       },
       "original": {
@@ -467,6 +489,23 @@
         "owner": "nix-systems",
         "ref": "future-26.11",
         "repo": "default",
+        "type": "github"
+      }
+    },
+    "tern-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797936302,
+        "narHash": "sha256-OoIybbYR4PpzH+BRRZk67CVaSQI4kqKsCrnMT4k/wHs=",
+        "owner": "stencil-hq",
+        "repo": "tern",
+        "rev": "2d7f51514bd8b850675ddd038fd469289762053a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "stencil-hq",
+        "repo": "tern",
+        "rev": "2d7f51514bd8b850675ddd038fd469289762053a",
         "type": "github"
       }
     },

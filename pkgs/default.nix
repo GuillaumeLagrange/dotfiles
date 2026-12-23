@@ -78,6 +78,10 @@
       reviews = final.callPackage ./reviews/package.nix (rust // { zellij = final.unstable.zellij; });
       # The native messaging host of the TabCtl extension, through which the launcher lists tabs.
       tabctl = final.callPackage ./tabctl/package.nix { };
+      tspane = final.callPackage ./tspane/package.nix {
+        inherit (inputs) tern-src;
+        rust-bin = inputs.rust-overlay.lib.mkRustBin { } final;
+      };
       wt = final.callPackage ./wt/package.nix (rust // { zellij = final.unstable.zellij; });
       zellij-attach = final.callPackage ./zellij-attach/package.nix { zellij = final.unstable.zellij; };
       zellij-sessions = final.callPackage ./zellij-sessions/package.nix (
@@ -111,6 +115,7 @@
           projections
           reviews
           tabctl
+          tspane
           wt
           zellij-attach
           zellij-sessions
