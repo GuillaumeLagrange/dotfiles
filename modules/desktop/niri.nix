@@ -179,6 +179,7 @@ in
           Mod+Shift+Slash { show-hotkey-overlay; }
 
           Mod+Return { spawn ${quoteArgs commands.terminal}; }
+          Mod+Shift+Return { spawn "${lib.getExe' pkgs.gibus "gibus-open"}"; }
           Mod+D { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle apps"}; }
           Mod+S { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle windows"}; }
           Mod+Shift+D { spawn ${quoteArgs "${commands.quickshellIpc} launcher toggle windows"}; }
@@ -345,6 +346,7 @@ in
 
       window-rule {
           match app-id="^zellij-session$"
+          match app-id=r#"^eu\.glagrange\.gibus$"#
           match app-id="^firefox$"
           exclude title="^Picture-in-Picture$"
 

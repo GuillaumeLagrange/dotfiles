@@ -6,6 +6,7 @@
   pkg-config,
   coreutils,
   dbus,
+  gibus,
   niri,
   sqlite,
   sway-unwrapped,
@@ -21,6 +22,7 @@ let
   # are resolved here too, so they do not depend on the session's PATH.
   runtimeInputs = [
     coreutils # env -C for desktop entries with a Path
+    gibus
     niri
     xdg-terminal-exec
     xdg-utils

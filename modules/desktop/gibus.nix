@@ -1,6 +1,10 @@
-# gibus's config (GuillaumeLagrange/gibus, a private repo, run from its checkout): zellij's
-# keybinds, in the terminal's colours and font.
-{ config, ... }:
+# gibus (pkgs/gibus) and its config: zellij's keybinds, in the terminal's colours and font.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   c = config.lib.stylix.colors.withHashtag;
   inherit (config.stylix) fonts opacity;
@@ -8,12 +12,20 @@ in
 {
   _class = "homeManager";
 
+  home.packages = [ pkgs.gibus ];
+
+  # Its app id, for the launcher and the bar's icon.
+  xdg.desktopEntries."eu.glagrange.gibus" = {
+    name = "gibus";
+    icon = "kitty";
+    exec = lib.getExe' pkgs.gibus "gibus-open";
+    categories = [ "TerminalEmulator" ];
+  };
+
   xdg.configFile."gibus/config.kdl".text = ''
     font "${fonts.monospace.name}"
     font-size ${toString fonts.sizes.terminal}
     opacity ${toString opacity.terminal}
-    // The surfaces' own colours, those of tspane.
-    style "${config.xdg.configHome}/tspane/style.css"
     colors {
         foreground "${c.base05}"
         background "${c.base00}"

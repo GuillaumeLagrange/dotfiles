@@ -1,6 +1,6 @@
-//! zellij sessions, live and resurrectable, in zellij-sessions' order: zsm's picker.
+//! gibus' sessions, then zellij's, live and resurrectable, each in zellij-sessions' order: zsm's
+//! picker. A gibus session's id is its name after `gibus:`.
 
-use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +15,7 @@ use crate::argv;
 struct Listed {
     name: String,
     exited: bool,
+    gibus: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +29,7 @@ struct State {
 pub struct Sessions {
     state: Arc<Mutex<State>>,
     actions: Arc<[Action]>,
+    gibus_actions: Arc<[Action]>,
     new_actions: Arc<[Action]>,
 }
 
@@ -47,7 +49,15 @@ impl Sessions {
                 Action::new("restart", "Restart", Some("Ctrl+R")),
                 Action::new("delete", "Delete session", Some("Shift+Delete")),
             ]),
-            new_actions: Arc::from(vec![Action::new("open", "Create", Some("Return"))]),
+            gibus_actions: Arc::from(vec![
+                Action::new("open", "Open", Some("Return")),
+                Action::new("here", "Open in a new window", Some("Alt+Return")),
+                Action::new("delete", "End session", Some("Shift+Delete")),
+            ]),
+            new_actions: Arc::from(vec![
+                Action::new("open", "Create", Some("Return")),
+                Action::new("zellij", "Create in zellij", Some("Alt+Return")),
+            ]),
         }
     }
 
@@ -60,9 +70,11 @@ impl Sessions {
             }
             state.generation
         };
-        let (state, actions, ctx) = (self.state.clone(), self.actions.clone(), ctx.clone());
+        let (state, ctx) = (self.state.clone(), ctx.clone());
+        let (actions, gibus) = (self.actions.clone(), self.gibus_actions.clone());
         std::thread::spawn(move || {
-            let result = listing().map(|listed| entries(listed, &Store::from_env(), &actions));
+            let result =
+                listing().map(|listed| entries(listed, &Store::from_env(), &actions, &gibus));
             let mut state = state.lock().unwrap();
             if state.generation != generation {
                 return;
@@ -104,13 +116,15 @@ impl Sessions {
             Ok(None) => return Outcome::Error(format!("no colour {swatch}")),
             Err(err) => return Outcome::Error(format!("Could not recolour {name}: {err}")),
         };
+        // Refused by a session only zellij has: it follows the registry.
+        let _ = gibus(&["--session", name, "accent", &color]);
         let mut state = self.state.lock().unwrap();
         let entries: Vec<Entry> = state
             .entries
             .iter()
             .map(|e| {
                 let mut e = e.clone();
-                if e.id == name {
+                if e.title == name {
                     e.color = Some(color.clone());
                 }
                 e
@@ -156,7 +170,7 @@ impl Source for Sessions {
                 .unwrap()
                 .entries
                 .iter()
-                .any(|e| e.id == name)
+                .any(|e| e.id.strip_prefix("gibus:") == Some(name))
         {
             return Vec::new();
         }
@@ -171,7 +185,27 @@ impl Source for Sessions {
 
     fn activate(&mut self, id: &str, action: &str, ctx: &Ctx) -> Outcome {
         if let Some(name) = id.strip_prefix("new:") {
-            return ctx.spawn(&argv(&["zellij-attach", "--focus", name]));
+            return match action {
+                "zellij" => ctx.spawn(&argv(&["zellij-attach", "--focus", name])),
+                _ => ctx.spawn(&argv(&["gibus-open", name])),
+            };
+        }
+        if let Some(name) = id.strip_prefix("gibus:") {
+            return match action {
+                "open" => ctx.spawn(&argv(&["gibus-open", name])),
+                "here" => ctx.spawn(&argv(&["gibus-open", "--new", name])),
+                "delete" => match gibus(&["kill", name]) {
+                    Ok(_) => {
+                        self.remove(id);
+                        Outcome::Stay
+                    }
+                    Err(err) => Outcome::Error(format!("Could not end {name}: {err:#}")),
+                },
+                other => match other.strip_prefix("color:") {
+                    Some(swatch) => self.set_color(name, swatch),
+                    None => Outcome::Error(format!("unknown action {other}")),
+                },
+            };
         }
         let name = id;
         match action {
@@ -212,6 +246,7 @@ impl Source for Sessions {
                 let this = Sessions {
                     state: self.state.clone(),
                     actions: self.actions.clone(),
+                    gibus_actions: self.gibus_actions.clone(),
                     new_actions: self.new_actions.clone(),
                 };
                 std::thread::spawn(move || {
@@ -238,6 +273,32 @@ fn zellij(args: &[&str]) -> Result<std::process::Output> {
         .with_context(|| format!("running zellij {}", args.join(" ")))
 }
 
+fn gibus(args: &[&str]) -> Result<String> {
+    let out = Command::new("gibus")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running gibus {}", args.join(" ")))?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// gibus' sessions; none where it is not built.
+fn gibus_sessions() -> Vec<Listed> {
+    let list = gibus(&["list", "--json"]).unwrap_or_default();
+    let list: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap_or_default();
+    list.iter()
+        .filter_map(|session| session["name"].as_str())
+        .map(|name| Listed {
+            name: name.to_owned(),
+            exited: false,
+            gibus: true,
+        })
+        .collect()
+}
+
 fn list_once() -> Result<Vec<Listed>> {
     // No sessions at all is a non-zero exit, not a failure to answer.
     let out = zellij(&["list-sessions", "--no-formatting"])?;
@@ -248,6 +309,7 @@ fn list_once() -> Result<Vec<Listed>> {
             Some(Listed {
                 name: name.to_owned(),
                 exited: line.contains("EXITED"),
+                gibus: false,
             })
         })
         .collect())
@@ -263,15 +325,22 @@ fn listing() -> Result<Vec<Listed>> {
             None => merged.push(listed),
         }
     }
+    merged.extend(gibus_sessions());
     Ok(merged)
 }
 
-fn entries(listed: Vec<Listed>, store: &Store, actions: &Arc<[Action]>) -> Vec<Entry> {
+fn entries(
+    listed: Vec<Listed>,
+    store: &Store,
+    actions: &Arc<[Action]>,
+    gibus_actions: &Arc<[Action]>,
+) -> Vec<Entry> {
     let registry = store.load();
     let palette = store.palette();
-    let actions: Arc<[Action]> = if palette.is_empty() {
-        actions.clone()
-    } else {
+    let with_colors = |actions: &Arc<[Action]>| -> Arc<[Action]> {
+        if palette.is_empty() {
+            return actions.clone();
+        }
         let mut colors = Action::new("color", "Colour", Some("Alt+C"));
         colors.menu = palette
             .iter()
@@ -287,26 +356,36 @@ fn entries(listed: Vec<Listed>, store: &Store, actions: &Arc<[Action]>) -> Vec<E
             .collect();
         actions.iter().cloned().chain([colors]).collect()
     };
-    let exited: BTreeSet<String> = listed
-        .iter()
-        .filter(|l| l.exited)
-        .map(|l| l.name.clone())
-        .collect();
-    let mut names: Vec<String> = listed.into_iter().map(|l| l.name).collect();
+    let (actions, gibus_actions) = (with_colors(actions), with_colors(gibus_actions));
+    let mut names: Vec<String> = listed.iter().map(|l| l.name.clone()).collect();
     registry.sort(&mut names);
-    // Stable: registry order holds within each group.
-    names.sort_by_key(|n| exited.contains(n));
-    names
+    let place = |l: &Listed| names.iter().position(|name| *name == l.name);
+    let mut listed = listed;
+    listed.sort_by_key(|l| (!l.gibus, l.exited, place(l)));
+    listed
         .into_iter()
-        .map(|name| {
-            let mut entry = Entry::new(name.clone(), name.clone(), actions.clone());
-            entry.icon = Icon::Glyph("sessions".into());
-            entry.color = registry.swatch(&name, &palette).map(|s| s.color.clone());
-            if exited.contains(&name) {
-                entry.accessory = "exited".into();
-            }
-            entry
-        })
+        .map(
+            |Listed {
+                 name,
+                 exited,
+                 gibus,
+             }| {
+                let (id, actions) = if gibus {
+                    (format!("gibus:{name}"), &gibus_actions)
+                } else {
+                    (name.clone(), &actions)
+                };
+                let mut entry = Entry::new(id, name.clone(), actions.clone());
+                entry.icon = Icon::Glyph("sessions".into());
+                entry.color = registry.swatch(&name, &palette).map(|s| s.color.clone());
+                if gibus {
+                    entry.accessory = "gibus".into();
+                } else if exited {
+                    entry.accessory = "exited".into();
+                }
+                entry
+            },
+        )
         .collect()
 }
 
@@ -345,6 +424,11 @@ mod tests {
     use super::*;
     use crate::testing::Fixture;
 
+    const GIBUS: &str = r#"#!/bin/sh
+echo "$*" >> "$STUB_LOG/gibus"
+[ "$1" != list ] || echo '[{"name":"lab","windows":0,"tabs":[]}]'
+"#;
+
     const ZELLIJ: &str = r#"#!/bin/sh
 echo "$*" >> "$STUB_LOG/zellij"
 case "$1" in
@@ -368,6 +452,7 @@ esac
     fn fixture() -> Fixture {
         let fx = Fixture::new(&[Mode::Sessions]);
         fx.stub("zellij", ZELLIJ);
+        fx.stub("gibus", GIBUS);
         fx.write(
             "config/zellij-sessions/palette.json",
             r##"[{"name":"red","color":"#ff0000"},{"name":"blue","color":"#0000ff"}]"##,
@@ -400,6 +485,7 @@ esac
         assert_eq!(
             rows,
             [
+                ("lab", None, "gibus"),
                 ("zeta", Some("#0000ff"), ""),
                 ("work", Some("#ff0000"), ""),
                 ("alpha", None, ""),
@@ -421,10 +507,15 @@ esac
             Outcome::Close
         );
         assert_eq!(
+            source.activate("new:fresh", "zellij", &fx.ctx),
+            Outcome::Close
+        );
+        assert_eq!(
             fx.spawned(),
             [
                 "zellij-attach --focus work",
                 "xdg-terminal-exec --app-id=zellij-session zellij-attach work",
+                "gibus-open fresh",
                 "zellij-attach --focus fresh",
             ]
         );
@@ -438,7 +529,9 @@ esac
         assert_eq!(extra.len(), 1);
         assert_eq!(extra[0].id, "new:fresh");
         assert_eq!(extra[0].title, "New session «fresh»");
-        assert!(source.extra("work").is_empty());
+        assert!(source.extra("lab").is_empty());
+        // zellij having one of that name does not keep gibus from it.
+        assert_eq!(source.extra("work").len(), 1);
         assert!(source.extra("two words").is_empty());
         assert!(source.extra("").is_empty());
     }
@@ -510,5 +603,23 @@ esac
             Outcome::Error(_)
         ));
         assert_eq!(color(&source).as_deref(), Some("#0000ff"));
+    }
+    #[test]
+    fn a_gibus_session_is_opened_recoloured_and_ended_by_gibus() {
+        let fx = fixture();
+        let mut source = opened(&fx);
+        let id = "gibus:lab";
+        assert_eq!(source.activate(id, "open", &fx.ctx), Outcome::Close);
+        assert_eq!(source.activate(id, "here", &fx.ctx), Outcome::Close);
+        assert_eq!(fx.spawned(), ["gibus-open lab", "gibus-open --new lab"]);
+        assert_eq!(source.activate(id, "color:blue", &fx.ctx), Outcome::Stay);
+        assert_eq!(source.entries()[0].color.as_deref(), Some("#0000ff"));
+        assert_eq!(source.activate(id, "delete", &fx.ctx), Outcome::Stay);
+        assert!(source.entries().iter().all(|e| e.id != id));
+        assert_eq!(
+            fx.log("gibus")[1..],
+            ["--session lab accent #0000ff", "kill lab"]
+        );
+        assert!(!fx.log("zellij").iter().any(|call| call.contains("lab")));
     }
 }

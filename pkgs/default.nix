@@ -67,6 +67,7 @@
       # Rust CLIs nixpkgs lacks. `just bump` moves them to their latest release.
       cargoTools.linear = final.callPackage ./cargo-tools/linear.nix { };
 
+      gibus = final.callPackage ./gibus/package.nix { };
       launcher = final.callPackage ./launcher/package.nix (rust // { zellij = final.unstable.zellij; });
       mux-name = final.callPackage ./mux-name/package.nix { };
       niri-displays = final.callPackage ./niri-displays/package.nix { };
@@ -100,6 +101,7 @@
 
       packages = {
         inherit (pkgs)
+          gibus
           launcher
           mux-name
           niri-displays

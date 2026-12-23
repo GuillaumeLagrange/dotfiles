@@ -243,17 +243,20 @@ side.
   passwords (behind a PIN kept in the Secret Service, chosen on first use and asked again 5 minutes after the
   panel left the mode; Proton Pass through `pass-cli`, which needs one `pass-cli login`; 1Password through
   `op` on work hosts, listed only while `op` is let in without a prompt, else an "Unlock 1Password" row
-  prompts), Mod+\ zellij sessions (zsm's picker: Enter focuses the session's window or opens one, Alt+Enter a
-  new window, Ctrl+R restarts, Shift+Delete deletes, Alt+C picks its colour, an unknown name creates),
-  Mod+Shift+O files, Mod+Escape
+  prompts), Mod+\ gibus sessions, then zellij's (zsm's picker: Enter focuses the session's window or opens
+  one, Alt+Enter a new window, Ctrl+R restarts a zellij one, Shift+Delete deletes, Alt+C picks its colour, an
+  unknown name creates it, in gibus on Enter and in zellij on Alt+Enter), Mod+Shift+O files, Mod+Escape
   power (sleep, hibernate, reboot, power off; Mod+Shift+Escape is niri's shortcut-inhibit toggle), and on work
   hosts Mod+Shift+\ PRs. In the panel, `/name ` or `/short ` switches mode, Ctrl+N/Ctrl+P move, Ctrl+K lists
   the row's actions. Firefox's tabs come from the TabCtl extension, installed in every profile by policy, and
   its native host (`pkgs/tabctl/`), over D-Bus.
-- gibus (`gibus.nix`, `gibus.kdl`): the config of my own terminal and multiplexer, meant to replace kitty and
-  zellij (private repo `GuillaumeLagrange/gibus`, checked out at `~/projects/gibus` and run from its
-  `target/release`; its README has the config's format). The keybinds are zellij's
+- gibus (`gibus.nix`, `gibus.kdl`, `pkgs/gibus/`): my own terminal and multiplexer, meant to replace kitty and
+  zellij (private repo `GuillaumeLagrange/gibus`), on trial beside them. The `gibus` command runs the release
+  build of the checkout at `~/projects/gibus`; its README has the config's format. The keybinds are zellij's
   (`modules/shell/zellij.kdl`), so a key changed in one is changed in the other; `gibus check` finds mistakes.
+  `gibus-open [--new] [SESSION]` (Mod+Shift+Return on `main`, and what the launcher's sessions mode runs)
+  focuses the window showing a session or opens one, in the session's colour of `zellij-sessions`. Not ported
+  yet: omp-panel, wt, reviews and the bar's review tab know zellij alone.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
   palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
   lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It

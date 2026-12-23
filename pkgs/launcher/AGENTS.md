@@ -18,7 +18,7 @@ crates/clipboard/  the Wayland watcher and server of the selection, the history 
 crates/desktop/   apps, windows, emoji, power
 crates/browser/    Firefox tabs (TabCtl over D-Bus) and bookmarks
 crates/passwords/  Proton Pass and 1Password
-crates/dev/        zellij sessions, PRs, files
+crates/dev/        gibus and zellij sessions, PRs, files
 ```
 
 Frecency (picks per entry, halving every two weeks) is kept in
@@ -34,7 +34,7 @@ Frecency (picks per entry, halving every two weeks) is kept in
 | Clipboard | `clipboard` | `c` | the history, pinned first, then newest first |
 | Browser | `browser` | `b` | Firefox's open tabs (TabCtl), then its bookmarks |
 | Passwords | `passwords` | `p` | Proton Pass (`pass-cli`) and 1Password (`op`) items |
-| Sessions | `sessions` | `s` | zellij sessions, live and resurrectable, in zellij-sessions' order |
+| Sessions | `sessions` | `s` | gibus' sessions, then zellij's, live and resurrectable, in zellij-sessions' order |
 | Reviews | `reviews` | `r` | the PRs of `reviews --json`, by tab |
 | Files | `files` | `f` | files under the configured roots, .gitignore respected |
 | Power | `power` | `x` | sleep, hibernate, reboot, power off, mildest first |

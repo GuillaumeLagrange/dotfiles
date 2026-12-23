@@ -354,7 +354,7 @@ fn niri_rules(registry: &Registry, palette: &[Swatch]) -> String {
         let title = format!("^{}( \\| |$)", regex_escape(&entry.name));
         // The border replaces the focus ring: one line in the session's colour, brighter when focused.
         out.push_str(&format!(
-            "window-rule {{\n    match app-id=\"^(zellij-session|kitty)$\" title={}\n    focus-ring {{\n        off\n    }}\n    border {{\n        on\n        width 2\n        active-color \"{}\"\n        inactive-color \"{}\"\n    }}\n}}\n",
+            "window-rule {{\n    match app-id=\"^(zellij-session|kitty|eu.glagrange.gibus)$\" title={}\n    focus-ring {{\n        off\n    }}\n    border {{\n        on\n        width 2\n        active-color \"{}\"\n        inactive-color \"{}\"\n    }}\n}}\n",
             kdl_string(&title),
             swatch.color,
             swatch.dimmed(),

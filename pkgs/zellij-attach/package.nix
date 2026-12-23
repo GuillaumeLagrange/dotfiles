@@ -20,7 +20,7 @@ writeShellScriptBin "zellij-attach" ''
   if command -v niri > /dev/null; then
     if [[ -n "$focus" ]]; then
       window=$(niri msg -j windows 2>/dev/null | ${jq}/bin/jq -r --arg s "$session" \
-        'first(.[] | select(.title == $s or (.title | startswith($s + " | "))) | .id) // empty')
+        'first(.[] | select(.app_id != "eu.glagrange.gibus" and (.title == $s or (.title | startswith($s + " | ")))) | .id) // empty')
       if [[ -n "$window" ]]; then
         exec niri msg action focus-window --id "$window"
       fi
