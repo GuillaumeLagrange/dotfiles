@@ -1,10 +1,12 @@
 // zellij's keybinds (modules/shell/zellij.kdl), as far as gibus has what they do. Free until it
 // does: search (scroll f), the scrollback in an editor (scroll e), renaming a pane (pane c), and in
-// normal mode the popups u, a, z and w.
+// normal mode the popups u, z and w.
 
 default-mode "locked"
 // What Alt [ and Alt ] go through; new panes take their place in the first.
 presets "main" "halves"
+// How the overview goes to another session.
+open-session "gibus-open"
 // Two fingers go as far as they did in kitty and zellij.
 touchpad-speed 3
 
@@ -18,6 +20,7 @@ keybinds {
         bind "c" { new-tab; mode "locked"; }
         bind "{" { swap "previous"; mode "locked"; }
         bind "}" { swap "next"; mode "locked"; }
+        bind "a" { overview; }
         bind "f" { zoom; mode "locked"; }
         // Back to the name of its directory.
         bind "n" { rename-tab ""; mode "locked"; }
@@ -106,7 +109,18 @@ keybinds {
         bind "d" { detach; }
         bind "o" { mode "normal"; }
     }
+    // Every omp of every session. Typing filters them; one answered has every key but the binds.
+    overview {
+        bind "left" "Ctrl h" { card "left"; }
+        bind "down" "Ctrl j" "Ctrl n" { card "down"; }
+        bind "up" "Ctrl k" "Ctrl p" { card "up"; }
+        bind "right" "Ctrl l" { card "right"; }
+        bind "enter" { card "open"; }
+        bind "tab" { card "answer"; }
+        bind "esc" "Alt a" { overview; }
+    }
     shared_among "normal" "locked" {
+        bind "Alt a" { overview; }
         bind "Alt h" { focus "left"; }
         bind "Alt j" { focus "down"; }
         bind "Alt k" { focus "up"; }
@@ -133,15 +147,15 @@ keybinds {
         bind "Alt 8" { tab 8; }
         bind "Alt 9" { tab 9; }
     }
-    shared_except "locked" {
+    shared_except "locked" "overview" {
         bind "Ctrl b" "enter" "esc" { mode "locked"; }
         // Closes the window: the session goes on, where zellij's Quit ended it.
         bind "Ctrl q" { detach; }
     }
     shared_among "normal" "resize" "tab" "scroll" { bind "p" { mode "pane"; } }
     shared_among "normal" "resize" "move" { bind "s" { mode "scroll"; } }
-    shared_except "locked" "tab" { bind "t" { mode "tab"; } }
-    shared_except "locked" "session" { bind "o" { mode "session"; } }
-    shared_except "locked" "move" "scroll" { bind "m" { mode "move"; } }
-    shared_except "locked" "resize" "pane" "tab" { bind "r" { mode "resize"; } }
+    shared_except "locked" "overview" "tab" { bind "t" { mode "tab"; } }
+    shared_except "locked" "overview" "session" { bind "o" { mode "session"; } }
+    shared_except "locked" "overview" "move" "scroll" { bind "m" { mode "move"; } }
+    shared_except "locked" "overview" "resize" "pane" "tab" { bind "r" { mode "resize"; } }
 }

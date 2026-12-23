@@ -7,7 +7,10 @@
 // error keeps the pane working for a grace period before it counts as blocked.
 // Alongside the state: when it last changed, the tool running, the model and how
 // full its context is.
+//
+// In a gibus pane the state goes to gibus instead, for its overview (`gibus agent`).
 
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -132,16 +135,42 @@ function toolActivity(event: unknown): string {
 	return (target ? `${name} ${target}` : name).slice(0, 200);
 }
 
+/** Tells gibus how its pane's agent does, one command at a time for the last to be the last heard. */
+function gibusTeller(): (state: State | "off", text: string) => void {
+	let told: string | undefined;
+	let next: string[] | undefined;
+	let busy = false;
+	const send = () => {
+		if (busy || !next) return;
+		const args = next;
+		next = undefined;
+		busy = true;
+		execFile("gibus", ["agent", ...args], () => {
+			busy = false;
+			send();
+		});
+	};
+	return (state, text) => {
+		const line = text.replace(/\s+/g, " ").trim().slice(0, 300);
+		if (told === `${state} ${line}`) return;
+		told = `${state} ${line}`;
+		next = line ? [state, line] : [state];
+		send();
+	};
+}
+
 export default function ompPanel(pi: Pi) {
+	const gibus = process.env.GIBUS_PANE ? gibusTeller() : undefined;
 	const session = process.env.ZELLIJ_SESSION_NAME;
 	const paneId = Number.parseInt(process.env.ZELLIJ_PANE_ID ?? "", 10);
 	// omp marks the shells it spawns with OMPCODE=1: an omp started from one of
 	// them is not the pane's own agent and must not overwrite its file.
-	if (!session || !Number.isFinite(paneId) || process.env.OMPCODE === "1") return;
+	if (process.env.OMPCODE === "1") return;
+	if (!gibus && (!session || !Number.isFinite(paneId))) return;
 
 	const idleDebounceMs = durationEnv("OMP_PANEL_IDLE_DEBOUNCE_MS", 250);
 	const retryGraceMs = durationEnv("OMP_PANEL_RETRY_GRACE_MS", 2500);
-	const dir = path.join(stateDir(), session);
+	const dir = path.join(stateDir(), session ?? "");
 	const file = path.join(dir, `${paneId}.json`);
 
 	let active = false; // a root session with a UI has started
@@ -176,6 +205,11 @@ export default function ompPanel(pi: Pi) {
 		if (published === "working" && next.state === "idle") finishedAt = now;
 		if (published !== next.state) stateSince = now;
 		published = next.state;
+		const activity = next.state === "working" ? ([...running.values()].at(-1) ?? null) : null;
+		if (gibus) {
+			gibus(next.state, next.reason ?? activity ?? (next.state === "idle" ? lastMessage : undefined) ?? "");
+			return;
+		}
 		const body: PaneFile = {
 			session: session as string,
 			pane_id: paneId,
@@ -190,7 +224,7 @@ export default function ompPanel(pi: Pi) {
 			finished_at: finishedAt ?? null,
 			model: model ?? null,
 			context_percent: contextPercent ?? null,
-			activity: next.state === "working" ? ([...running.values()].at(-1) ?? null) : null,
+			activity,
 		};
 		try {
 			fs.mkdirSync(dir, { recursive: true });
@@ -203,6 +237,10 @@ export default function ompPanel(pi: Pi) {
 	}
 
 	function remove() {
+		if (gibus) {
+			gibus("off", "");
+			return;
+		}
 		fs.rmSync(file, { force: true });
 	}
 

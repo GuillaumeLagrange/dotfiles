@@ -257,7 +257,8 @@ side.
   `gibus-open [--new] [SESSION]` (Mod+Shift+Return on `main`, and what the launcher's sessions mode runs)
   focuses the window showing a session or opens one, in the session's colour of `zellij-sessions`, with its
   members' tabs when wt knows it. wt, `reviews open` and the bar's review tab use gibus; omp-panel still knows
-  zellij alone. Tests that need a gibus take `GIBUS_BIN`, else the checkout's build: the packages' builds, which
+  zellij alone: in gibus its place is taken by the overview (`Ctrl b a` or `Alt a`), every omp of every session
+  live on a card, from the state `ai/omp/extensions/omp-panel.ts` gives (`gibus agent`). Tests that need a gibus take `GIBUS_BIN`, else the checkout's build: the packages' builds, which
   have neither, leave them out (`pkgs/wt/crates/cli/tests/gibus.rs`, `pkgs/reviews/tests/review.rs`).
   omp draws itself there; `tspane` is only for nvim's markdown page.
   `ai/omp/extensions/gibus.ts` tells it each omp's session (`gibus resume`), which a session opened again after a

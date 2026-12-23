@@ -34,6 +34,7 @@ const assistant = (text: string, extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
 	vi.useFakeTimers();
+	delete process.env.GIBUS_PANE;
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-panel-test-"));
 	process.env.OMP_PANEL_DIR = dir;
 	delete process.env.OMPCODE;
@@ -176,5 +177,24 @@ describe("omp-panel extension", () => {
 		delete process.env.OMPCODE;
 		load({ ZELLIJ_PANE_ID: "" })("session_start");
 		assert.isUndefined(read());
+	});
+
+	it("tells gibus instead in one of its panes, the last state last", async () => {
+		vi.useRealTimers();
+		// Slow for the first: what comes meanwhile waits for it.
+		const log = path.join(dir, "log");
+		const script = `#!/bin/sh\n[ -e ${log} ] || sleep 0.2\necho "$*" >> ${log}\n`;
+		fs.writeFileSync(path.join(dir, "gibus"), script, { mode: 0o755 });
+		vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+		const emit = load({ GIBUS_PANE: "7" });
+		emit("agent_start");
+		emit("tool_execution_start", { toolCallId: "a", toolName: "bash", args: { i: "Running tests" } });
+		emit("tool_execution_start", { toolName: "ask", args: { questions: [{ question: "Ship\n it?" }] } });
+		const said = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []);
+		await vi.waitFor(() => assert.deepEqual(said(), ["agent working", "agent blocked Ship it?"]));
+		emit("session_shutdown");
+		await vi.waitFor(() => assert.equal(said().at(-1), "agent off"));
+		assert.isUndefined(read());
+		vi.unstubAllEnvs();
 	});
 });
