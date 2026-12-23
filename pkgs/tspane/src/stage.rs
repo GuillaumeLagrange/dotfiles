@@ -280,8 +280,8 @@ impl Stage {
                 doc.update(now);
             }
         }
-        if mounted.mode == SurfaceMode::Screen {
-            snap(doc, mounted.pane, now);
+        if page {
+            snap(doc, mounted, now);
         }
         if stencil_highlight::settle() {
             doc.update(now);
@@ -409,7 +409,7 @@ impl Stage {
                 precise: self
                     .mounted
                     .as_ref()
-                    .is_some_and(|m| m.mode == SurfaceMode::Screen),
+                    .is_some_and(|m| m.mode != SurfaceMode::Flow),
                 phase: ScrollPhase::None,
                 momentum: ScrollPhase::None,
                 mods,
@@ -481,21 +481,31 @@ impl Stage {
     }
 }
 
-/// Puts the page's scroll on a row of cells, so that a row scrolled is a row drawn before.
-fn snap(doc: &mut Document, pane: NodeId, now: f64) {
-    let children = doc.node(pane).children.clone();
-    let Some(main) = children.into_iter().find(|c| doc.has_class(*c, "sf-main")) else {
-        return;
+/// Puts the scroll of a page on a row of cells, so that a row scrolled is a row drawn before. The
+/// end of a transcript stays where it is.
+fn snap(doc: &mut Document, page: &Mounted, now: f64) {
+    let inline = page.mode == SurfaceMode::Inline;
+    let main = if inline {
+        page.main
+    } else {
+        let children = doc.node(page.pane).children.clone();
+        match children.into_iter().find(|c| doc.has_class(*c, "sf-main")) {
+            Some(main) => main,
+            None => return,
+        }
     };
-    let at = doc.node(main).scroll[1];
-    let last = (doc.max_scroll(main).y / LINE).floor();
-    let to = (at / LINE).round().min(last) * LINE;
+    let (at, end) = (doc.node(main).scroll[1], doc.max_scroll(main).y);
+    if inline && end - at < 1.0 {
+        return;
+    }
+    let to = (at / LINE).round().min((end / LINE).floor()) * LINE;
     if (at - to).abs() > 0.01 {
         doc.scroll_to(main, 0.0, to, ScrollBehavior::Instant);
         doc.update(now);
     }
 }
 
+/// Tern's settings, at their defaults, so that a program looks here as it does there.
 fn env(surfaces: &Surfaces, cells: Cells, scale: f32, now: f64, images: OnImage) -> Env<'_> {
     let cell = Size::new(cells.w as f32 / scale, cells.h as f32 / scale);
     Env {
@@ -512,12 +522,12 @@ fn env(surfaces: &Surfaces, cells: Cells, scale: f32, now: f64, images: OnImage)
         theme_markdown: false,
         split_diffs: false,
         tab_width: TAB_WIDTH,
-        fold_work: false,
+        fold_work: true,
         fold_finished: false,
-        expand_thoughts: false,
+        expand_thoughts: true,
         thought_lines: 1,
         wrap_code: true,
-        chat: Chat::Console,
+        chat: Chat::Reader,
         focused: true,
         fold_unfocused: false,
         window_focused: true,
@@ -527,7 +537,7 @@ fn env(surfaces: &Surfaces, cells: Cells, scale: f32, now: f64, images: OnImage)
         place: Place::default(),
         dir: "",
         tags: Tags::default(),
-        chat_width: ChatWidth::Full,
+        chat_width: ChatWidth::Standard,
         intro: Intro::default(),
         settings_window: false,
         native_editing: false,

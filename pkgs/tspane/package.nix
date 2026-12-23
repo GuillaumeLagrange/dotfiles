@@ -17,6 +17,7 @@
   mesa,
   hack-font,
   makeFontsConf,
+  util-linux,
 }:
 
 let
@@ -56,6 +57,8 @@ rustPlatform.buildRustPackage {
     cmake
     python3
   ];
+  # script, which gives a test a terminal
+  nativeCheckInputs = [ util-linux ];
   dontUseCmakeConfigure = true;
   buildInputs = [
     fontconfig

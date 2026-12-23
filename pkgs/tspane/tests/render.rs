@@ -44,7 +44,7 @@ struct Host {
 }
 
 impl Host {
-    fn new(cols: u32, rows: u32) -> Host {
+    fn new(cols: u32, rows: u32, mode: &str) -> Host {
         let mut child = Command::new(env!("CARGO_BIN_EXE_tspane"))
             .args(["--embed", &FIRST_ID.to_string(), "--style", "/dev/null"])
             .stdin(Stdio::piped())
@@ -80,13 +80,18 @@ impl Host {
             seq: 0,
         };
         host.resize(cols, rows);
-        host.message("o", &json!({"id": "s", "mode": "screen", "font": "sans"}));
+        host.message("o", &json!({"id": "s", "mode": mode, "font": "sans"}));
         host
     }
 
     /// A host showing `nodes`.
     fn showing(cols: u32, rows: u32, nodes: Value) -> Host {
-        let mut host = Host::new(cols, rows);
+        Host::showing_as("screen", cols, rows, nodes)
+    }
+
+    /// A host showing `nodes` in a surface of that mode.
+    fn showing_as(mode: &str, cols: u32, rows: u32, nodes: Value) -> Host {
+        let mut host = Host::new(cols, rows, mode);
         host.frame(json!([["add", "main", "s", null, {"id": "main", "k": "col", "c": nodes}]]));
         host.settle();
         host
@@ -630,4 +635,116 @@ fn errors_name_what_was_wrong() {
         ["text", "a", "replace", "y"]
     ]));
     host.until(|h| h.events.iter().any(|e| e["ev"] == "error" && e["op"] == 0));
+}
+
+#[test]
+fn a_program_starts_once_the_gpu_is_open() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (log, seen) = (dir.join("start.log"), dir.join("start.seen"));
+    let _ = (std::fs::remove_file(&log), std::fs::remove_file(&seen));
+    // What it finds in the log as it starts.
+    let program = format!("cp {} {}", log.display(), seen.display());
+    let command = format!(
+        "{} --style /dev/null sh -c '{program}'",
+        env!("CARGO_BIN_EXE_tspane")
+    );
+    // script gives it a terminal.
+    let status = Command::new("script")
+        .args(["-qec", &command, "/dev/null"])
+        .env("TSPANE_LOG", &log)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.contains("start "), "{seen:?}");
+}
+
+#[test]
+fn a_transcript_scrolls_up_from_its_end_and_back() {
+    let lines: Vec<_> = (0..200).map(|i| format!("paragraph {i}\n\n")).collect();
+    let nodes = json!([text("t", &lines.concat())]);
+    let mut host = Host::showing_as("inline", 50, 30, nodes);
+    let end = host.pixels.clone();
+    host.mouse(64, 10, 10, 'M');
+    host.settle();
+    let up = host.pixels.clone();
+    assert!(up != end, "it stayed at the end");
+    // From here on, whole rows.
+    host.sent = 0;
+    host.mouse(64, 10, 10, 'M');
+    host.settle();
+    assert!(
+        (1..=3).contains(&host.sent),
+        "{} rows for 3 scrolled",
+        host.sent
+    );
+    host.mouse(65, 10, 10, 'M');
+    host.settle();
+    assert!(host.pixels == up);
+    host.mouse(65, 10, 10, 'M');
+    host.mouse(65, 10, 10, 'M');
+    host.settle();
+    assert!(host.pixels == end, "back at the end");
+    host.frame(json!([["add", "n", "main", null, text("n", "one more")]]));
+    host.settle();
+    assert!(host.pixels != end, "it follows what comes");
+}
+
+/// What tspane prints in a terminal of its own while `program` runs.
+fn printed(name: &str, program: &str) -> String {
+    let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.sh"));
+    std::fs::write(&script, program).unwrap();
+    let command = format!(
+        "stty rows 10 cols 40; {} --style /dev/null sh {}",
+        env!("CARGO_BIN_EXE_tspane"),
+        script.display()
+    );
+    let output = Command::new("script")
+        .args(["-qec", &command, "/dev/null"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", output.status);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_page_in_a_pane_is_cells_on_images_and_leaves_nothing() {
+    let message =
+        |verb: &str, body: Value| format!("printf '\\033_tsp;%s;%s\\033\\\\' {verb} '{body}'\n");
+    let main = json!({"id": "main", "k": "col", "c": [text("t", "hello")]});
+    let program = [
+        message("o", json!({"id": "s", "mode": "inline"})),
+        message(
+            "f",
+            json!({"sf": "s", "s": 1, "ops": [["add", "main", "s", null, main]]}),
+        ),
+        "sleep 1\n".into(),
+        message("x", json!({"sf": "s"})),
+        "echo after\n".into(),
+    ];
+    let out = printed("page", &program.concat());
+    let id = |from: &str| {
+        let ids = out.split(from).skip(1).filter_map(|rest| {
+            rest.split([',', ';'])
+                .find_map(|f| f.strip_prefix("i=")?.parse::<u32>().ok())
+        });
+        ids.collect::<std::collections::BTreeSet<_>>()
+    };
+    let (sent, deleted) = (id("\x1b_Ga=T,"), id("\x1b_Ga=d,"));
+    assert!(!sent.is_empty(), "{out:?}");
+    assert_eq!(sent, deleted);
+    for image in &sent {
+        let [_, r, g, b] = image.to_be_bytes();
+        assert!(
+            out.contains(&format!("\x1b[0;38;2;{r};{g};{b}m\u{10EEEE}")),
+            "no cells for {image}"
+        );
+    }
+    let left = out
+        .find("\x1b[?1049l")
+        .expect("it leaves the alternate screen");
+    assert!(out[left..].contains("after"), "{:?}", &out[left..]);
 }

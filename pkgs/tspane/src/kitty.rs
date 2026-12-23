@@ -19,7 +19,6 @@ const PLACEHOLDER: char = '\u{10EEEE}';
 
 /// Rows of one image of a block: what one changed pixel resends.
 pub const STRIP_ROWS: u16 = 4;
-pub const TILE_COLS: u16 = 24;
 
 /// Bytes of rows no longer shown that the terminal keeps, to show them again.
 const KEPT: usize = 64 << 20;
@@ -194,51 +193,29 @@ impl Canvas {
     }
 }
 
-/// A surface over the whole pane, in tiles placed where they show.
-#[derive(Default)]
-pub struct Page {
-    cells: Cells,
-    /// The tiles that hold an image.
-    sent: Vec<bool>,
+/// The first of `room` image ids no other run is likely to have: what those drew may still show.
+fn random_id(room: u32) -> u32 {
+    let mut seed = [0u8; 4];
+    // SAFETY: `seed` is 4 writable bytes.
+    unsafe { libc::getrandom(seed.as_mut_ptr().cast(), 4, 0) };
+    (u32::from_ne_bytes(seed) & 0x00ff_ffff & !(room - 1)).max(room)
 }
 
-impl Page {
-    /// Sends the tiles `damage` touches; how many.
-    pub fn draw(
-        &mut self,
-        out: &mut Vec<u8>,
-        canvas: &Canvas,
-        damage: &[Rect],
-    ) -> io::Result<usize> {
-        let cells = canvas.cells;
-        let fresh = cells != self.cells;
-        if fresh {
-            out.extend_from_slice(b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[2J");
-            self.cells = cells;
-            let tiles =
-                cells.rows.div_ceil(STRIP_ROWS) as usize * cells.cols.div_ceil(TILE_COLS) as usize;
-            self.sent = vec![false; tiles];
+/// Prints the cells of columns `cols` that show row `mark` of image `id`, which their colour names.
+fn placeholders(out: &mut Vec<u8>, id: u32, mark: u16, cols: u16) {
+    let [_, r, g, b] = id.to_be_bytes();
+    let _ = write!(out, "\x1b[0;38;2;{r};{g};{b}m");
+    let mut text = String::new();
+    for col in 0..cols {
+        text.push(PLACEHOLDER);
+        text.push(DIACRITICS[mark as usize]);
+        // Past the table's end the column follows from the cell on the left.
+        if let Some(mark) = DIACRITICS.get(col as usize) {
+            text.push(*mark);
         }
-        let (mut count, mut tile) = (0, 0);
-        for top in (0..cells.rows).step_by(STRIP_ROWS as usize) {
-            for left in (0..cells.cols).step_by(TILE_COLS as usize) {
-                tile += 1;
-                let cols = left..(left + TILE_COLS).min(cells.cols);
-                let rows = top..(top + STRIP_ROWS).min(cells.rows);
-                let sent = &mut self.sent[tile - 1];
-                if !fresh && !canvas.touched(damage, &cols, &rows)
-                    || !*sent && canvas.blank(&cols, &rows)
-                {
-                    continue;
-                }
-                *sent = true;
-                write!(out, "\x1b[{};{}H", top + 1, left + 1)?;
-                canvas.send(out, &cols, &rows, format_args!("i={tile},p=1,C=1"))?;
-                count += 1;
-            }
-        }
-        Ok(count)
     }
+    out.extend_from_slice(text.as_bytes());
+    out.extend_from_slice(b"\x1b[0m");
 }
 
 /// A surface among the pane's text: rows of placeholder cells, which scroll and clear as text
@@ -251,12 +228,8 @@ pub struct Block {
 
 impl Block {
     pub fn new() -> Block {
-        // Blocks of earlier runs stay in the scrollback, so ids must not come back.
-        let mut seed = [0u8; 4];
-        // SAFETY: `seed` is 4 writable bytes.
-        unsafe { libc::getrandom(seed.as_mut_ptr().cast(), 4, 0) };
         Block {
-            first_id: (u32::from_ne_bytes(seed) & 0x00ff_ff00).max(0x100),
+            first_id: random_id(0x100),
             cols: 0,
             rows: 0,
         }
@@ -295,24 +268,7 @@ impl Block {
     /// Row `row` as text.
     pub fn line(&self, out: &mut Vec<u8>, row: u16) {
         let id = self.first_id + u32::from(row / STRIP_ROWS);
-        let _ = write!(
-            out,
-            "\x1b[0;38;2;{};{};{}m",
-            id >> 16 & 0xff,
-            id >> 8 & 0xff,
-            id & 0xff
-        );
-        let mut text = String::new();
-        for col in 0..self.cols {
-            text.push(PLACEHOLDER);
-            text.push(DIACRITICS[(row % STRIP_ROWS) as usize]);
-            // Past the table's end the column follows from the cell on the left.
-            if let Some(mark) = DIACRITICS.get(col as usize) {
-                text.push(*mark);
-            }
-        }
-        out.extend_from_slice(text.as_bytes());
-        out.extend_from_slice(b"\x1b[0m");
+        placeholders(out, id, row % STRIP_ROWS, self.cols);
     }
 }
 
@@ -333,7 +289,8 @@ pub struct Rows {
     asked: bool,
 }
 
-/// What a host puts on its cells.
+/// What the cells of a surface show.
+#[derive(Default)]
 pub struct Shown {
     /// The columns that have an image.
     pub cols: Range<u16>,
@@ -447,6 +404,61 @@ impl Rows {
             return image.id;
         }
         self.images.len() as u32
+    }
+}
+
+/// A surface over the whole pane: rows of images, and the cells that show them.
+pub struct Page {
+    rows: Rows,
+    /// What the cells show.
+    shown: Shown,
+}
+
+impl Page {
+    pub fn new() -> Page {
+        Page {
+            rows: Rows::at(random_id(MOST_IMAGES as u32)),
+            shown: Shown::default(),
+        }
+    }
+
+    /// Sends the rows the terminal lacks, then points the cells at what they show; how many it sent.
+    pub fn draw(
+        &mut self,
+        out: &mut Vec<u8>,
+        canvas: &Canvas,
+        damage: &[Rect],
+    ) -> io::Result<usize> {
+        let (sent, shown) = self.rows.draw(out, canvas, damage)?;
+        let Some(shown) = shown else {
+            return Ok(sent);
+        };
+        let same = shown.cols == self.shown.cols && shown.ids.len() == self.shown.ids.len();
+        // At once, or rows of two pictures would show.
+        out.extend_from_slice(b"\x1b[?2026h");
+        if !same {
+            out.extend_from_slice(b"\x1b[2J");
+        }
+        for (row, id) in shown.ids.iter().enumerate() {
+            if !same || self.shown.ids[row] != *id {
+                let _ = write!(out, "\x1b[{};{}H", row + 1, shown.cols.start + 1);
+                placeholders(out, self.rows.first_id + id, 0, shown.cols.len() as u16);
+            }
+        }
+        out.extend_from_slice(b"\x1b[?2026l");
+        self.shown = shown;
+        Ok(sent)
+    }
+
+    /// Takes the images out of the terminal.
+    pub fn clear(&self, out: &mut Vec<u8>) {
+        for image in self.rows.images.values() {
+            let _ = write!(
+                out,
+                "\x1b_Ga=d,d=I,i={},q=2\x1b\\",
+                self.rows.first_id + image.id
+            );
+        }
     }
 }
 

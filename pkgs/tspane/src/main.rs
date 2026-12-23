@@ -61,7 +61,7 @@ struct Flow {
 
 struct App {
     screen: Screen,
-    /// Opened at the program's first message.
+    /// The GPU and the document; none where there is no GPU, or for a host yet to send a message.
     stage: Option<Stage>,
     cells: Cells,
     /// Bytes for the pane, written once per turn.
@@ -248,16 +248,11 @@ impl App {
                     Cover::Host(Rows::at(id))
                 } else {
                     self.out.extend_from_slice(b"\x1b[?1049h\x1b[?25l\x1b[2J");
-                    Cover::Pane(Page::default())
+                    Cover::Pane(Page::new())
                 });
             }
             (false, true) => {
-                if self.embed.is_none() {
-                    self.out
-                        .extend_from_slice(b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1049l\x1b[?25h");
-                }
-                self.page = None;
-                self.out.append(&mut self.held);
+                self.uncover();
                 if let Some(stage) = &mut self.stage {
                     stage.unmount();
                 }
@@ -265,6 +260,15 @@ impl App {
             _ => {}
         }
         self.capture(self.page.is_some() || self.flow.as_ref().is_some_and(|f| f.listens));
+    }
+
+    /// Gives the pane back to what it showed before the page.
+    fn uncover(&mut self) {
+        if let Some(Cover::Pane(page)) = self.page.take() {
+            page.clear(&mut self.out);
+            self.out.extend_from_slice(b"\x1b[?1049l\x1b[?25h");
+        }
+        self.out.append(&mut self.held);
     }
 
     /// Turns mouse reports to the surface on, or gives the program its own back.
@@ -762,12 +766,15 @@ fn run(
     style: Option<String>,
 ) -> std::io::Result<ExitCode> {
     let (ws, cells) = tty::size(0);
+    let mut app = App::new(cells, style);
+    // Before the program: one that asks whether surfaces show may not wait as long as a GPU takes
+    // to open (omp gives it 250 ms).
+    app.open_stage();
     let mut pty = tty::spawn(command, &ws)?;
     let _raw = tty::Raw::enter()?;
     let winch = tty::winch()?;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let mut app = App::new(cells, style);
     let (mut filter, mut decoder) = (Filter::default(), Decoder::default());
     let mut buf = vec![0; 1 << 16];
     let mut drawn = Instant::now();
@@ -816,11 +823,7 @@ fn run(
             break;
         }
     }
-    if app.page.take().is_some() {
-        app.out
-            .extend_from_slice(b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1049l\x1b[?25h");
-        app.out.append(&mut app.held);
-    }
+    app.uncover();
     app.capture(false);
     tty::write_all(&stdout, &app.out)?;
     let status = pty.child.wait()?;
