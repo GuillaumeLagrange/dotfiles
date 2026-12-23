@@ -15,6 +15,9 @@ keybinds {
         bind "Ctrl b" { mode "normal"; }
         bind "Ctrl Shift c" { copy; }
         bind "Ctrl Shift v" { paste; }
+        bind "Ctrl +" "Ctrl Shift =" { font-size "+1"; }
+        bind "Ctrl _" "Ctrl Shift -" { font-size "-1"; }
+        bind "Ctrl Shift backspace" { font-size "reset"; }
     }
     normal {
         bind "c" { new-tab; mode "locked"; }
