@@ -41,6 +41,11 @@
           sway-unwrapped
           wl-clipboard
           dbus
+          # nvim's markdown page is tested in a kitty on that sway (nvim/tests/screen.sh).
+          unstable.neovim-unwrapped
+          kitty
+          grim
+          imagemagick
         ];
         RUST_SRC_PATH = pkgs.unstable.rustPlatform.rustLibSrc;
       };

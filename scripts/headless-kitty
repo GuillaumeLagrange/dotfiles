@@ -3,6 +3,7 @@
 #   headless-kitty start [WxH] -- <command…>   start sway + kitty running the command
 #   headless-kitty shot <out.png>                screenshot of the whole output
 #   headless-kitty resize <W>x<H>                resize the output (kitty fills it)
+#   headless-kitty scale <N> [WxH]             scale the output, as moving to another screen does
 #   headless-kitty stop
 set -euo pipefail
 
@@ -10,7 +11,11 @@ STATE_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/headless-kitty
 mkdir -p "$STATE_DIR"
 
 in_tools() {
-  nix-shell -p sway grim --run "$(printf '%q ' "$@")"
+  if command -v "$1" >/dev/null; then
+    "$@"
+  else
+    nix-shell -p sway grim --run "$(printf '%q ' "$@")"
+  fi
 }
 
 case ${1:-} in
@@ -33,14 +38,15 @@ exec env -u ZELLIJ -u ZELLIJ_SESSION_NAME -u ZELLIJ_PANE_ID kitty -e $command
 EOF
   env -u WAYLAND_DISPLAY -u DISPLAY -u SWAYSOCK -u NIRI_SOCKET \
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
-    setsid nohup nix-shell -p sway --run "exec sway -c $STATE_DIR/sway.cfg" \
+    setsid nohup "$0" sway -c "$STATE_DIR/sway.cfg" \
     >"$STATE_DIR/sway.log" 2>&1 </dev/null &
   echo $! >"$STATE_DIR/sway.pid"
   for _ in $(seq 100); do
     [[ -s $STATE_DIR/swaysock ]] && exit 0
     sleep 0.2
   done
-  echo "sway did not start, see $STATE_DIR/sway.log" >&2
+  echo "sway did not start:" >&2
+  tail -20 "$STATE_DIR/sway.log" >&2
   exit 1
   ;;
 shot)
@@ -49,12 +55,18 @@ shot)
 resize)
   SWAYSOCK=$(cat "$STATE_DIR/swaysock") in_tools swaymsg -q output HEADLESS-1 resolution "$2"
   ;;
+scale)
+  SWAYSOCK=$(cat "$STATE_DIR/swaysock") in_tools swaymsg -q output HEADLESS-1 scale "$2" ${3:+resolution "$3"}
+  ;;
+sway)
+  in_tools "$@"
+  ;;
 stop)
   SWAYSOCK=$(cat "$STATE_DIR/swaysock" 2>/dev/null) in_tools swaymsg -q exit 2>/dev/null || true
   rm -f "$STATE_DIR"/{wayland-display,swaysock,sway.pid}
   ;;
 *)
-  sed -n '2,6p' "$0" >&2
+  sed -n '2,7p' "$0" >&2
   exit 2
   ;;
 esac

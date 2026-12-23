@@ -34,11 +34,16 @@ lint-rust:
     for crate in {{ crates }}; do (cd "$crate" && cargo fmt --check && cargo clippy --quiet --all-targets -- -D warnings); done
 
 # Local and incremental: each crate's own target/
-test: test-omp
+test: test-omp test-nvim
     for crate in {{ crates }}; do (cd "$crate" && cargo nextest run); done
 
 test-omp:
     cd ai/omp && { [ -d node_modules ] || npm ci; } && npm test
+
+# nvim's markdown page: its logic, then the whole chain off-screen
+test-nvim:
+    nvim --headless -u NONE -l nvim/tests/run.lua
+    TSPANE="$(nix build --no-link --print-out-paths .#tspane)/bin/tspane" nvim/tests/screen.sh
 
 # The workflow's test step: every package's build with its tests, the checks, and ai/omp's npm tests
 ci: test-omp
