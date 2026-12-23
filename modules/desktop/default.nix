@@ -6,13 +6,17 @@
   ...
 }:
 {
-  # The bar's tests, on granary's bar (see quickshell/AGENTS.md).
+  # The tests of the bar, on granary's (see quickshell/AGENTS.md), and of nvim's markdown page.
   perSystem =
     { pkgs, ... }:
     {
       checks.quickshell = pkgs.callPackage ./quickshell/tests/check.nix {
         inherit (pkgs.unstable) rustPlatform;
         testEnv = self.nixosConfigurations.granary.config.home-manager.users.guillaume.quickshellTestEnv;
+      };
+      # nvim's markdown page, drawn by tspane.
+      checks.mdview = pkgs.callPackage ../../nvim/tests/check.nix {
+        inherit (pkgs.unstable) neovim-unwrapped zellij;
       };
     };
 

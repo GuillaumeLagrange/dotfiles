@@ -16,7 +16,7 @@ This is a comprehensive NixOS/Home Manager configuration repository for Guillaum
 
 - Never open a window on my desktop for a test (a `kitty` launched from a tool lands on niri and takes the
   focus). Run it in `scripts/headless-kitty` instead: `start [WxH] -- <command>`, then `shot <png>`,
-  `resize <WxH>` (to test resizes) and `stop`; drive a zellij inside it with `zellij -s <session> action …`.
+  `resize <WxH>` (to test resizes), `scale <N> [WxH]` (another screen's scale) and `stop`; drive a zellij inside it with `zellij -s <session> action …`.
 
 ## IMPORTANT: Testing scripts that run under systemd / a daemon
 
@@ -517,6 +517,17 @@ Standalone Neovim configuration with:
   redraws `<name>.png` with write-spec's `save-projection.sh` and `projections` (`pkgs/projections`).
   It also polls every PNG shown and, when one changes on disk, drops snacks' image and size caches,
   keyed by path.
+- Markdown page (`nvim/lua/mdview.lua`, drawn by `tspane`): `<leader>mp` opens the buffer as a page beside
+  the source, `<leader>mr` in place of it. The page is a float over an ordinary window on the same buffer
+  (`nvim/lua/surface.lua`), which keeps the keys: in it, the block under the cursor shows its source and a caret,
+  so every motion, mapping and undo works there; from the source window that block is marked. Clicks go to
+  their place in the source, a drag selects and copies the page's text, a click on a diagram or image shows it
+  over the editor (wheel or `+`/`-` zoom, drag or `hjkl` pan, `q` leaves). While a page is open the source is
+  plain, without render-markdown or snacks' images (`vim.g.mdview_keep_source` keeps them).
+  nvim has no event for a change of the cell's size in pixels (a window moved to a screen of another scale), so
+  `surface.lua` polls it; drawing at a stale size makes zellij rescale every image.
+  Tests in `nvim/tests/`: `run.lua` (logic), `screen.sh` (nvim, zellij and kitty in a headless sway, checked on
+  screenshots); `just test-nvim` runs both, and so does the `mdview` flake check.
 - Specs (`nvim/lua/spec`): a spec is the description of a Linear issue. `:Spec COD-123` writes it to
   `~/.local/state/nvim/specs/COD-123.md` (with `.base`, the version pulled), opens it with the pane, its
   unresolved review threads as diagnostics on the text they quote and cards in the pane, the issue's

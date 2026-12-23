@@ -41,6 +41,11 @@
           sway-unwrapped
           wl-clipboard
           dbus
+          # nvim's markdown page is tested in a kitty on that sway (nvim/tests/screen.sh).
+          unstable.neovim-unwrapped
+          kitty
+          grim
+          imagemagick
           # guipane links libxkbcommon, mdpane GTK 4 and WebKitGTK.
           pkg-config
           libxkbcommon

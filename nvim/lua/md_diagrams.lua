@@ -45,10 +45,14 @@ local function hide_chart_source()
 end
 
 -- With `vim.b.md_diagram_source` set, snacks finds no chart in the buffer, so it drops their images
--- and the source they concealed shows.
-local function filter_charts()
+-- and the source they concealed shows. With `vim.b.mdview_plain`, it finds no image at all: the
+-- page of lua/mdview.lua draws them.
+local function filter_images()
   local find_visible = Snacks.image.doc.find_visible
   Snacks.image.doc.find_visible = function(buf, cb, ...)
+    if vim.b[buf].mdview_plain then
+      return cb({})
+    end
     if not vim.b[buf].md_diagram_source then
       return find_visible(buf, cb, ...)
     end
@@ -156,7 +160,7 @@ function M.setup()
   vim.schedule(function()
     keep_charts_drawn()
     hide_chart_source()
-    filter_charts()
+    filter_images()
     reload_changed_pngs()
   end)
   vim.keymap.set('n', '<leader>ug', M.toggle_source, { desc = 'Toggle diagram source' })

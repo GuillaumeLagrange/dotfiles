@@ -1,0 +1,6 @@
+vim.keymap.set('n', '<leader>mp', function()
+  require('mdview').toggle()
+end, { desc = 'Markdown page beside the source' })
+vim.keymap.set('n', '<leader>mr', function()
+  require('mdview').toggle_here()
+end, { desc = 'Markdown page in place of the source' })
