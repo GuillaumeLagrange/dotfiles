@@ -7,7 +7,7 @@
 //!   reviews --refresh
 //!   reviews --json
 //!
-//! QUERY pre-fills the picker's filter. The pick is opened in zellij (`open.rs`),
+//! QUERY pre-fills the picker's filter. The pick is opened in gibus (`open.rs`),
 //! or with --out written as `<kind>\t<repo>\t<url>\t<branch>` to FILE, `kind`
 //! being `mine` for a pick in the "my PRs" tab and `review` otherwise.
 //! `open` skips the picker: --pr opens URL as if picked in a review tab, --mine as

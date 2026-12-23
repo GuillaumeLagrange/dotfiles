@@ -42,7 +42,7 @@
       }
 
       # cd relative to the workspace root, falling back to a fuzzy match of the first
-      # component, and name the zellij tab after the repo.
+      # component, and name the tab after the repo.
       cdr() {
         local root=$(workspace_root)
         if (( $# == 0 )) || [[ -d "$root/$1" ]]; then
@@ -61,6 +61,8 @@
         fi
         if [[ -n "$ZELLIJ" ]] && (( $+commands[mux-name] )); then
           zellij action rename-tab "$(mux-name "$PWD")"
+        elif [[ -n "$GIBUS_PANE" ]] && (( $+commands[mux-name] )); then
+          gibus rename-tab "$(mux-name "$PWD")"
         fi
       }
       compdef '_files -W "$(workspace_root)" -/' cdr

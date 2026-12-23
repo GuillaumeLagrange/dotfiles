@@ -4,27 +4,27 @@ Feature-scoped workspaces spanning several repos: a set of worktrees inside a
 mirror of the whole checkout, so every sibling path keeps resolving.
 
 ```
-wt                 attach to a session, picking one when none is named
+wt                 open a session, picking one when none is named
 wt <id>            the same, by name or unique prefix; a running session keeps the
                    tabs it has, gaining only the ones its members lack
 wt new <name>      pick members, mirror the workspace, check them out detached
 wt add <repo>      turn a mirror symlink into a worktree, and open a tab for it
 wt promote <repo>  the swap backwards: the main checkout takes the branch
-wt recreate [<id>] throw the zellij session away and come back to a new one
+wt recreate [<id>] throw the gibus session away and open a new one
 wt mv <id> <name>  rename (alias `rename`); moves the directory when it sits at the
-                   default path and repairs its worktrees; refused while zellij runs it
+                   default path and repairs its worktrees; refused while it runs
 wt rm [<id>]       guarded teardown (dirty tree / unpushed / stashes; --force)
 wt ls [--json]     sessions, members, branches
 wt path [<id>]     a session root, for shell use; --exact, for a name from elsewhere
-wt main [--path]   the main checkout's zellij session, or with --path its root (the workspace)
-wt tabs [<id>]     open the tabs a running session's members lack, for a client another tool attached
+wt main [--path]   the main checkout's gibus session, or with --path its root (the workspace)
+wt tabs [<id>]     have a session run with its members' tabs, without opening its window
 wt sync [--fix]    drift report / repair
 ```
 
 ## Layout
 
 ```
-crates/core/     registry, mirror, hydration, git, branch, drift, zellij
+crates/core/     registry, mirror, hydration, git, branch, drift, gibus
 crates/cli/      the `wt` binary
 crates/cli/tests/  the end-to-end suite
 ```
@@ -42,10 +42,11 @@ cargo nextest run      # unit tests and the end-to-end suite
 The suite in `crates/cli/tests/` drives the built binary against a throwaway
 workspace: real git repos, real worktrees, its own `HOME` and XDG directories, so a
 test can neither read nor damage the machine's own sessions. `common::Fixture` builds
-one per test, and drops it on the way out. The zellij tests start real servers —
-isolated by the fixture's `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME`. The package's build
-runs the whole suite, so zellij, `script`, git and direnv are its check inputs; a
-test without its program fails rather than skips.
+one per test, and drops it on the way out. The gibus tests (`tests/gibus.rs`) run a real
+one, isolated by the fixture's directories: `GIBUS_BIN`, else the build in
+`~/projects/gibus`. gibus is no package yet, so the package's build runs every test
+but those; git and direnv are its check inputs, and a test without its program fails
+rather than skips.
 
 ## Configuration
 
@@ -57,14 +58,14 @@ every other key has a default:
 ```toml
 workspace = "~/work"                 # the multi-repo checkout to mirror; else $WT_WORKSPACE
 default_root = "~/work/sessions"     # default: <workspace>/sessions
-main_session = "work-main"           # the zellij session in the workspace itself; default: <workspace name>-main
+main_session = "work-main"           # the gibus session in the workspace itself; default: <workspace name>-main
 repos = ["app", "docs", "lib"]       # the picker's pre-approved list, and the tabs' order; default: every repo
 hydrate = [".envrc", ".env*"]        # git-ignored paths a worktree needs; see below
 ```
 
 Members' tabs sit in `repos` order, unlisted ones after by name; a tab wt opens
 mid-session is moved into place, and tabs that are nobody's are left where they
-are. Tabs are named by `mux-name`, as the zellij rename keybind names them, or
+are. Tabs are named by `mux-name`, or
 after the bare repo where it is not on PATH.
 
 Unknown keys are an error rather than a shrug, so a typo says so.
@@ -96,48 +97,16 @@ lands in the session's own repos. It is a property of the **session**, not of a
 directory: `cd ~` inside one must not send `cdr` back to the workspace, which rules
 out direnv.
 
-It is set for a whole zellij session by **starting its server with it in the
-environment**: panes inherit the server's environment, and the server inherits the
-environment of whoever started it — on creation and on resurrection alike, since both
-start a server. `wt <id>` is that starter, and `zsm` does the same when `wt path
---exact <name>` resolves a session it was given by name.
-
-`wt <id>` always brings the server up itself, detached, before doing anything else —
-even when it is only going to switch to it from inside another session, because
-letting zellij's own server spawn the target would hand it an environment that never
-saw the root.
-
-Nothing is written for zellij to read. A generated layout would work too, but a
-layout — like `--config` — *replaces* what it is given rather than adding to it, so
-carrying one variable would mean restating the tab bar, the status bar and every
-other default in a file wt owns. Zellij has no additive mechanism for this: there
-is no `set-env` action, no `include`, and the `env` block in the layout zellij
-serializes for resurrection is ignored.
-
-A pane attached some other way (the session-manager plugin, the welcome screen,
-plain `zellij attach`) gets no value; a shell repairs that itself from
-`$ZELLIJ_SESSION_NAME`, which is the registry key, with the same call.
+It is a variable of the gibus session (`gibus set-env`): every pane the session starts
+inherits it, whatever window shows it, and it comes back with the session after a
+reboot. `wt <id>` sets it as it makes the session. `gibus-open`, which the launcher
+and niri's keybinds run, asks `wt tabs` for a session wt knows, so one opened that way
+has its root and its members' tabs as well.
 
 ## Rebuilding a session
 
-A zellij session outlives its server: what it had is saved and restored on the next
-start, layout included. So an edited layout never reaches a session that already
-exists, and `wt recreate` is the way out. It is one `delete-session --force` — what
-`zsk` does — followed by the ordinary attach, so the session comes up exactly as a
-first `wt <id>` would build it.
-
-The one thing that cannot be done in a straight line is doing this **from inside the
-session**, because the process asking is a pane of what it is deleting, and the
-terminal belongs to whoever started the client. It goes: write `<session>/.wt/recreate`,
-delete, die with the panes. The terminal falls back to the `wt` that handed it over,
-which is sitting between two clients; it takes the request and attaches again, into a
-session that no longer exists and is therefore built fresh.
-
-The request on disk is what a client exiting cannot say by itself: quitting,
-detaching and being deleted all look the same from out here, so without it `wt` would
-either trap the terminal in a session it can never leave or never rebuild anything.
-A terminal that reached the session some other way (`zsm`, plain `zellij attach`)
-lands back at its shell, and the next `wt <id>` honours the request.
+`wt recreate` ends the gibus session and opens it as a first `wt <id>` would. From one of
+its own panes, which end with it, a `wt` that is in none of them does it.
 
 ## State
 
@@ -145,7 +114,6 @@ lands back at its shell, and the next `wt <id>` honours the request.
 | ---------------- | ----------------------------------- |
 | session registry | `$XDG_STATE_HOME/wt/sessions.json` |
 | session marker   | `<session>/.wt/session.json`       |
-| rebuild request  | `<session>/.wt/recreate`           |
 
 The registry stores only what nothing else knows: path, title, extra ticket keys.
 Members and branches are read from the filesystem and git on every call, so they

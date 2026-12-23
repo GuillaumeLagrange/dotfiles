@@ -1,34 +1,38 @@
-use anyhow::Result;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result};
 
 use wt_core::config::Config;
+use wt_core::gibus;
 use wt_core::registry::Registry;
 use wt_core::session::{self, Session};
-use wt_core::zellij;
 
 use crate::cmd;
 
-/// Throw a session's zellij session away and get a new one.
-///
-/// Zellij restores a session as it was rather than as the config now describes it,
-/// so an edited layout only shows up in one that does not exist yet.
+/// Throw a session's gibus session away and get a new one: its members' tabs,
+/// and nothing else of what was open.
 pub fn run(cfg: &Config, id: Option<&str>) -> Result<()> {
     let (reg, _) = Registry::open(cfg)?;
     let session = target(&reg, id)?;
-    anyhow::ensure!(
-        zellij::available(),
-        "zellij is not installed; there is no session to recreate"
-    );
 
-    // From inside, deleting the session kills this process along with its other
-    // panes, so the request is written first. The `wt` that attached the terminal
-    // then rebuilds the session; for a terminal attached some other way, the next
-    // `wt <id>` does.
-    if zellij::current().as_deref() == Some(session.id.as_str()) {
-        session.request_recreate()?;
-        return zellij::delete(&session.id);
+    // From inside, this process goes with the session's other panes: one that is
+    // in none of them does it.
+    if gibus::current().as_deref() == Some(session.id.as_str()) {
+        let wt = std::env::current_exe().context("finding wt")?;
+        Command::new("setsid")
+            .arg("-f")
+            .arg(wt)
+            .args(["recreate", &session.id])
+            .env_remove("GIBUS_PANE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .context("failed to run setsid")?;
+        return Ok(());
     }
 
-    zellij::delete(&session.id)?;
+    gibus::kill(&session.id)?;
     cmd::attach::run(cfg, Some(&session.id))
 }
 
@@ -40,7 +44,7 @@ fn target(reg: &Registry, id: Option<&str>) -> Result<Session> {
         if let Some(session) = session::current(reg)? {
             return Ok(session);
         }
-        if let Some(name) = zellij::current() {
+        if let Some(name) = gibus::current() {
             if reg.get(&name).is_some() {
                 return Session::from_registry(reg, &name);
             }

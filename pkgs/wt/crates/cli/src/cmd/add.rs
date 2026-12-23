@@ -3,7 +3,7 @@ use anyhow::Result;
 use wt_core::config::Config;
 use wt_core::registry::Registry;
 use wt_core::session::RepoState;
-use wt_core::{mirror, workspace, zellij};
+use wt_core::{gibus, mirror, workspace};
 
 use crate::cmd;
 
@@ -28,12 +28,10 @@ pub fn run(cfg: &Config, repo: &str, session_id: Option<&str>) -> Result<()> {
 
     println!("{repo} joined {}", session.id);
 
-    // Best effort, and only for a session a client is on: a tab added to a
-    // client-less server comes up with no pane in it (see `zellij::has_client`),
-    // and attaching lays out the missing ones anyway. Either way a tab is not
-    // worth failing an `add` that has already produced the worktree.
-    if zellij::available() && zellij::has_client(&session.id).unwrap_or(false) {
-        if let Err(err) = zellij::open_tab(&session, repo, &cfg.repos) {
+    // Best effort: one that is not running gets its tabs as it is opened, and a tab
+    // is not worth failing an `add` that has already produced the worktree.
+    if gibus::is_live(&session.id).unwrap_or(false) {
+        if let Err(err) = gibus::open_tab(&session, repo, &cfg.repos) {
             eprintln!("wt: {err:#}");
         }
     }

@@ -18,7 +18,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// Session to attach to. Without one, pick from the registry.
+    /// Session to open. Without one, pick from the registry.
     #[arg(value_name = "ID", add = ArgValueCandidates::new(complete::sessions))]
     id: Option<String>,
 }
@@ -61,8 +61,8 @@ enum Command {
         session: Option<String>,
     },
 
-    /// Throw the session's zellij session away and attach to a new one, so a
-    /// changed layout takes effect.
+    /// Throw the session's gibus session away and open a new one, with its
+    /// members' tabs alone.
     Recreate {
         #[arg(add = ArgValueCandidates::new(complete::sessions))]
         id: Option<String>,
@@ -114,7 +114,7 @@ enum Command {
         exact: bool,
     },
 
-    /// Print the main checkout's zellij session: the one working in the
+    /// Print the main checkout's gibus session: the one working in the
     /// workspace itself.
     Main {
         /// Print the main checkout's root, the workspace, instead.
@@ -122,8 +122,8 @@ enum Command {
         path: bool,
     },
 
-    /// Open the tabs a running session's members lack, as attaching does, for a
-    /// client attached by another tool. Prints the repos given a tab.
+    /// Have a session run with a tab for each member, without opening a window on
+    /// it. Prints the repos given a tab.
     Tabs {
         #[arg(add = ArgValueCandidates::new(complete::sessions))]
         id: Option<String>,

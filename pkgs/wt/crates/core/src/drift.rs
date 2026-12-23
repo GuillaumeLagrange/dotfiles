@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::session::{RepoState, Session};
 use crate::util::capture;
 use crate::workspace::{self, Reproduce};
-use crate::{envrc, git, hydrate, mirror, session, util, zellij};
+use crate::{envrc, gibus, git, hydrate, mirror, session, util};
 
 #[derive(Debug, Clone)]
 pub enum Drift {
@@ -26,8 +26,7 @@ pub enum Drift {
     DirenvNotAllowed,
     /// Nothing marks the directory as a session, so nothing walking up finds it.
     MarkerMissing,
-    /// A member with no tab in the running zellij session — it joined while the
-    /// session was detached, or the tab was closed.
+    /// A member with no tab in the running gibus session: it was closed.
     TabMissing {
         repo: String,
     },
@@ -48,7 +47,7 @@ impl Drift {
             Self::SessionEnvrcStale => ".envrc is not the one wt generates for a session".into(),
             Self::DirenvNotAllowed => "direnv has not been allowed here".into(),
             Self::MarkerMissing => format!("{} is missing", session::MARKER),
-            Self::TabMissing { repo } => format!("`{repo}` has no tab in the zellij session"),
+            Self::TabMissing { repo } => format!("`{repo}` has no tab in the gibus session"),
             Self::WorktreeRecordStale { repo, path } => {
                 format!("`{repo}` still records a worktree at {path}")
             }
@@ -134,12 +133,9 @@ pub fn detect(cfg: &Config, session: &Session) -> Result<Vec<Drift>> {
         drift.push(Drift::MarkerMissing);
     }
 
-    // Only a session with a client on it can be asked, and only it can be
-    // repaired: tabs are the multiplexer's state, not the directory's, and one
-    // nobody is looking at cannot be given a tab that works (see
-    // `zellij::has_client`).
-    if zellij::available() && zellij::has_client(&session.id).unwrap_or(false) {
-        for repo in zellij::untabbed(session).unwrap_or_default() {
+    // One that is not running gets its tabs as it is opened.
+    if gibus::is_live(&session.id).unwrap_or(false) {
+        for repo in gibus::untabbed(session).unwrap_or_default() {
             drift.push(Drift::TabMissing { repo });
         }
     }
@@ -189,7 +185,7 @@ pub fn fix(cfg: &Config, session: &Session, item: &Drift) -> Result<()> {
             session::write_marker(&session.path, &session.id, &cfg.workspace)?;
         }
         Drift::TabMissing { repo } => {
-            zellij::open_tab(session, repo, &cfg.repos)?;
+            gibus::open_tab(session, repo, &cfg.repos)?;
         }
         Drift::WorktreeRecordStale { repo, path } => {
             git::prune_record(&cfg.workspace.join(repo), std::path::Path::new(path))?;

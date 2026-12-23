@@ -4,6 +4,7 @@
 pub mod config;
 pub mod drift;
 pub mod envrc;
+pub mod gibus;
 pub mod git;
 pub mod hydrate;
 pub mod mirror;
@@ -11,4 +12,3 @@ pub mod registry;
 pub mod session;
 pub mod util;
 pub mod workspace;
-pub mod zellij;

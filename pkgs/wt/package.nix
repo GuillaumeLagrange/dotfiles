@@ -7,9 +7,8 @@
   direnv,
   fzf,
   git,
-  zellij,
+  gibus,
   mux-name,
-  zellij-sessions,
   util-linux,
 }:
 
@@ -20,9 +19,9 @@ let
     direnv
     fzf
     git
-    zellij
+    gibus
     mux-name
-    zellij-sessions
+    util-linux # setsid
   ];
 in
 rustPlatform.buildRustPackage {
@@ -45,14 +44,16 @@ rustPlatform.buildRustPackage {
     makeWrapper
   ];
 
-  # Everything the tests drive, which fail rather than skip without it. `script`
-  # gives zellij the terminal it insists on.
+  # Everything the tests drive, which fail rather than skip without it. Not gibus, which is no
+  # package yet: its tests (tests/gibus.rs) only run from the checkout.
   useNextest = true;
+  cargoTestFlags = [
+    "-E"
+    "!binary(gibus)"
+  ];
   nativeCheckInputs = [
     git
-    zellij
     direnv
-    util-linux
   ];
   postInstall = ''
     wrapProgram $out/bin/wt --prefix PATH : ${lib.makeBinPath runtimeInputs}

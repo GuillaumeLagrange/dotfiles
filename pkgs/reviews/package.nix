@@ -1,4 +1,4 @@
-# The PR picker, and `reviews open`, which opens a PR in zellij. The bar reads it
+# The PR picker, and `reviews open`, which opens a PR in gibus. The bar reads it
 # through `reviews --json`.
 {
   lib,
@@ -7,9 +7,7 @@
   gh,
   curl,
   cargoTools,
-  zellij,
-  zellij-attach,
-  zellij-sessions,
+  gibus,
   mux-name,
   git,
   wt,
@@ -20,7 +18,7 @@
 rustPlatform.buildRustPackage {
   pname = "reviews";
   version = "0.1.0";
-  # wt-core is a path dependency; the tests copy the shell's zellij config and run mux-name.sh.
+  # wt-core is a path dependency.
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -31,25 +29,18 @@ rustPlatform.buildRustPackage {
       ./.config
       ../wt/crates
       ../wt/Cargo.toml
-      ../mux-name/mux-name.sh
-      ../../modules/shell/zellij.kdl
-      ../../modules/shell/zellij-layout-guiom.kdl
     ];
   };
   cargoRoot = "pkgs/reviews";
   buildAndTestSubdir = "pkgs/reviews";
   cargoLock.lockFile = ./Cargo.lock;
 
-  # tests/review.rs drives `reviews open` against real git, wt and zellij; it stubs
-  # gh, zellij-attach, notify-send and mux-name. `script` gives zellij a terminal.
+  # Not tests/review.rs, which drives `reviews open` with a real gibus: that is no package yet.
   useNextest = true;
-  nativeCheckInputs = [
-    zellij
-    zellij-sessions
-    git
-    util-linux
+  cargoTestFlags = [
+    "-E"
+    "!binary(review)"
   ];
-  env.WT_BIN = lib.getExe wt;
 
   nativeBuildInputs = [ makeWrapper ];
 
@@ -59,13 +50,11 @@ rustPlatform.buildRustPackage {
         gh
         curl
         cargoTools.linear
-        zellij
-        zellij-attach
-        zellij-sessions
+        gibus
         mux-name
         git
         wt
-        util-linux
+        util-linux # setsid
         libnotify
       ]
     }

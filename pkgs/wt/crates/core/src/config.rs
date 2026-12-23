@@ -11,7 +11,7 @@ pub struct Config {
     pub workspace: PathBuf,
     /// Where `wt new` puts a session unless `--at` says otherwise.
     pub default_root: PathBuf,
-    /// The zellij session working in the workspace itself rather than in a
+    /// The gibus session working in the workspace itself rather than in a
     /// session's mirror.
     pub main_session: String,
     /// Repos a session may take as members. Empty offers every repo the workspace

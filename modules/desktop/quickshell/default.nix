@@ -32,11 +32,12 @@ let
   '';
 
   reviewTab = pkgs.writeShellScript "review-tab" ''
-    title=$(${pkgs.niri}/bin/niri msg --json focused-window | ${pkgs.jq}/bin/jq -r '.title // empty')
+    title=$(${pkgs.niri}/bin/niri msg --json focused-window |
+      ${pkgs.jq}/bin/jq -r 'select(.app_id == "eu.glagrange.gibus") | .title')
     session=''${title%% | *}
     [ -n "$session" ] || exit 0
-    ${config.programs.zellij.package}/bin/zellij --session "$session" action current-tab-info --json 2>/dev/null |
-      ${pkgs.jq}/bin/jq -r '.name // empty'
+    ${pkgs.gibus}/bin/gibus list --json 2>/dev/null |
+      ${pkgs.jq}/bin/jq -r --arg s "$session" '.[] | select(.name == $s) | .tabs[] | select(.shown) | .name'
   '';
 
   btPair = pkgs.writers.writePython3Bin "bt-pair" {

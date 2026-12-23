@@ -6,7 +6,6 @@
   writeShellApplication,
   coreutils,
   jq,
-  niri,
   zellij-sessions,
 }:
 
@@ -17,7 +16,7 @@ let
       gibus="$HOME/projects/gibus/target/release/gibus"
       if [[ ! -x "$gibus" ]]; then
         echo "gibus: not built, run cargo build --release in ~/projects/gibus" >&2
-        exit 1
+        exit 127
       fi
       exec "$gibus" "$@"
     '';
@@ -28,7 +27,6 @@ let
       coreutils
       gibus
       jq
-      niri
       zellij-sessions
     ];
     text = builtins.readFile ./gibus-open.sh;

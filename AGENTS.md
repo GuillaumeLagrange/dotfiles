@@ -255,9 +255,13 @@ side.
   build of the checkout at `~/projects/gibus`; its README has the config's format. The keybinds are zellij's
   (`modules/shell/zellij.kdl`), so a key changed in one is changed in the other; `gibus check` finds mistakes.
   `gibus-open [--new] [SESSION]` (Mod+Shift+Return on `main`, and what the launcher's sessions mode runs)
-  focuses the window showing a session or opens one, in the session's colour of `zellij-sessions`. Not ported
-  yet: omp-panel, wt, reviews and the bar's review tab know zellij alone.
+  focuses the window showing a session or opens one, in the session's colour of `zellij-sessions`, with its
+  members' tabs when wt knows it. wt, `reviews open` and the bar's review tab use gibus; omp-panel still knows
+  zellij alone. Tests that need a gibus take `GIBUS_BIN`, else the checkout's build: the packages' builds, which
+  have neither, leave them out (`pkgs/wt/crates/cli/tests/gibus.rs`, `pkgs/reviews/tests/review.rs`).
   omp draws itself there; `tspane` is only for nvim's markdown page.
+  `ai/omp/extensions/gibus.ts` tells it each omp's session (`gibus resume`), which a session opened again after a
+  reboot or a `gibus stop` runs in its pane.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
   palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
   lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It
@@ -267,7 +271,7 @@ side.
   The registry (`~/.local/state/zellij-sessions/sessions.json`: name, colour, folded, in display order) is the
   only state; the rest is derived from it on every change. zellij only takes a theme when its server starts,
   so a session is started on a config of its own (`zellij-sessions config NAME`: zellij's config plus its
-  `theme`), which `zellij-attach`, wt and `reviews open` pass with `--config`; zellij live-reloads that file, so a
+  `theme`), which `zellij-attach` passes with `--config`; zellij live-reloads that file, so a
   recolour reaches a running session. Sessions started before have no such config: they get theirs once
   restarted, and their windows' border and dot meanwhile.
 - `commands.nix`: the commands the desktop's parts share (lock, screenshot and screen recording, the terminal,
@@ -349,26 +353,23 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   is the bar's only source. The pill counts the requested ones; clicking it or Mod+" lists the tabs (the last
   picked one and the "Show N stale" toggle are kept across opens; typing filters, Tab cycles the tabs, Up/Down
   or Ctrl+P/Ctrl+N move, Left/Right reach the PR's Linear issues, Enter picks). It opens with no PR selected,
-  unless the focused window's zellij tab (`review-tab` in `modules/desktop/quickshell/default.nix`) is a review
+  unless the focused window's gibus tab (`review-tab` in `modules/desktop/quickshell/default.nix`) is a review
   tab `<repo>#<number>` one of the tabs lists: that tab and PR are selected. The panel's refresh button runs
   `reviews --refresh`, its terminal button opens the picker in a terminal, right-clicking a PR opens it on
   GitHub (the picker's Shift+Enter), clicking one of its Linear issues opens that in the browser, and clicking
   a PR runs `reviews open --pr URL` (`reviews open --mine URL BRANCH` in My PRs) without a terminal, as if it
-  were picked; so does Enter in the launcher's PR mode (niri `Mod+Shift+\`). `zellij-attach --focus` (also the
-  launcher's sessions Enter) focuses the window showing the session or opens one. `reviews open`
+  were picked; so does Enter in the launcher's PR mode (niri `Mod+Shift+\`). `reviews open`
   (`src/open.rs`, also what the picker runs on a pick) opens a PR to review in a tab
-  `<repo>#<number>` of the `reviews` zellij session, whose wt session I create (`wt add` the repo there when it
+  `<repo>#<number>` of the `reviews` gibus session, whose wt session I create (`wt add` the repo there when it
   is still a symlink or missing from the mirror; run without a terminal, failures are notifications), checks
   the PR out and opens diffy (closing the tab of another PR of the same repo, after the new one exists so the
   session never empties). One of mine opens on the repo's tab of the wt session whose worktree has its branch
   checked out (`wt tabs` lays out the members' tabs first); else on the repo's tab of the main checkout's
   session (`wt main`, root `wt main --path`), checking the branch out there unless it has uncommitted changes
-  (a submodule merely at another commit does not count: `git submodule update` follows the checkout). Then it
-  attaches to the session, focuses the window showing it, or switches to it from inside zellij. Its zellij
-  actions go through wt-core's race handling (`pkgs/wt/crates/core/src/zellij.rs`).
-  `tests/review.rs` drives `reviews open` headless against real git, wt and zellij, in a fixture with its own
-  `XDG_RUNTIME_DIR`, stubbing `zellij-attach`, `notify-send` and `gh`, in the package's build (wt from
-  `WT_BIN`, the package; locally built from `pkgs/wt/`).
+  (a submodule merely at another commit does not count: `git submodule update` follows the checkout). Then
+  `gibus-open` shows it. What it asks of gibus is wt-core's (`pkgs/wt/crates/core/src/gibus.rs`).
+  `tests/review.rs` drives `reviews open` headless against real git, wt and gibus, in a fixture with its own
+  `XDG_RUNTIME_DIR`, stubbing `gibus-open`, `notify-send`, `zsh` and `gh`.
 - `launcher/`: the launcher's daemon (see the desktop group above and its AGENTS.md)
 - `tabctl/`: TabCtl's CLI and native messaging host (slastra/tabctl), which the launcher's browser mode reads
 - `tspane/`: draws the Tern Surface Protocol (https://docs.stencil.so/tern/protocol/index.html) with kitty
@@ -389,7 +390,7 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
 - `niri-state/`: the niri IPC tap the bar reads its layout model from (see its AGENTS.md)
 - `niri-workspaces/`, `niri-displays/`: see the desktop group above
 - `zellij-attach/`, `mux-name/`: attach to a zellij session by name, and name a tab after a directory; shared
-  by the shell and work groups and by `reviews`, `wt`, `omp-panel` and the launcher. `zellij-attach --focus`
+  by the shell and work groups and by `omp-panel` and the launcher (`mux-name` by `wt` and `reviews`). `zellij-attach --focus`
   run without a terminal (the launcher, the bar) opens the session in a new tiled `zellij-session` window
 - zellij's CLI (0.46) races with itself. Every `zellij action` first probes the running sessions' sockets to
   find its target, and that check can fail on a live session (`There is no active session!` / `Session '…'
@@ -401,7 +402,7 @@ zellij-org/zellij#5878 (`zellij/unicode-placeholders.patch`; drop it once a rele
   say so. Anything scripting zellij retries a not-found action, retries a query until its answer parses or
   for as long as it times out, takes a timed-out mutation as sent (never resends it), confirms an absence
   over several listings, and waits for a mutation's effect (`run`/`query`/`act` in
-  `pkgs/wt/crates/core/src/zellij.rs` (also behind `reviews open`), `pkgs/omp-panel/src/zellij.rs`, and the
+  `pkgs/omp-panel/src/zellij.rs`, and the
   tests' own helpers). No wait has a fixed deadline: it ends on an outcome (the state reached, the session or
   the client process gone), and in tests a state that never comes is nextest's `terminate-after`, with
   `waiting for …` as the last line of output. Counted retries are only for zellij's races, never for time.

@@ -3,8 +3,8 @@
 //!
 //! The session root is not its business. A directory-scoped variable is unset
 //! again the moment a shell leaves the directory, which is the opposite of what a
-//! session root has to do; that lives in the zellij layout instead (see
-//! `layout`), and member repos are left exactly as they are in the main checkout.
+//! session root has to do; that is a variable of the gibus session instead
+//! (see `gibus`), and member repos are left exactly as they are in the main checkout.
 
 use std::path::Path;
 

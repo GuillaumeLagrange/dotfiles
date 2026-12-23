@@ -1,14 +1,14 @@
 use anyhow::Result;
 
 use wt_core::config::Config;
+use wt_core::gibus;
 use wt_core::registry::Registry;
 use wt_core::session::Session;
-use wt_core::zellij;
 
 use crate::cmd;
 
-/// Open the tabs a running session's members lack, as attaching does, and
-/// return once they are laid out: for tools that attach a client of their own.
+/// Have a session run with a tab for each member, without showing it: for tools
+/// that open its window themselves.
 pub fn run(cfg: &Config, id: Option<&str>) -> Result<()> {
     let reg = Registry::open_raw(cfg)?;
     let id = match id {
@@ -20,11 +20,7 @@ pub fn run(cfg: &Config, id: Option<&str>) -> Result<()> {
         }
     };
     let session = Session::from_registry(&reg, &id)?;
-    anyhow::ensure!(
-        zellij::has_client(&id)?,
-        "`{id}` has no client attached: zellij cannot lay a tab out without one"
-    );
-    for repo in zellij::ensure_tabs(&session, &cfg.repos)? {
+    for repo in gibus::prepare(&session, &cfg.repos)? {
         println!("{repo}");
     }
     Ok(())

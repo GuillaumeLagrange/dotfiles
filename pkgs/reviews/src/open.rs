@@ -1,27 +1,25 @@
-//! Opens a PR in zellij: one to review in a tab `<repo>#<number>` of the
+//! Opens a PR in gibus: one to review in a tab `<repo>#<number>` of the
 //! `reviews` wt session, one of mine on its repo's tab of the wt session holding
 //! its branch, else of the main checkout's session.
 
 use std::io::IsTerminal;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Command, Stdio};
 
 use anyhow::{anyhow, bail, Context, Result};
-use wt_core::zellij;
+use wt_core::gibus::{self, Tab};
 
 pub enum Pick {
     Review { url: String },
     Mine { url: String, branch: String },
 }
 
-const PANE_VARS: [&str; 3] = ["ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_PANE_ID"];
-
-/// Run from the bar, there is no terminal to print a failure in: it becomes a
-/// notification. Returns only on failure, as an exit status.
+/// Opens it, and returns the exit status. Run from the bar, there is no terminal to
+/// print a failure in: it becomes a notification.
 pub fn run(pick: Pick) -> i32 {
-    let Err(err) = open(pick);
+    let Err(err) = open(pick) else {
+        return 0;
+    };
     if std::io::stderr().is_terminal() {
         eprintln!("review: {err:#}");
     } else {
@@ -218,217 +216,65 @@ fn target(pick: Pick) -> Result<Target> {
     }
 }
 
-/// A tab takes its size from a client: with none attached its layout fails. A
-/// temporary client sizes it, and the size stays until a real client shows the tab.
-struct TemporaryClient(Option<Child>);
-
-impl TemporaryClient {
-    /// Started again whenever it has exited: zellij lists a fresh server before it
-    /// takes clients, and a first client can drop out. However long it takes, for
-    /// as long as the session is up.
-    fn ensure(&mut self, session: &str) -> Result<()> {
-        loop {
-            let running = self
-                .0
-                .as_mut()
-                .is_some_and(|c| matches!(c.try_wait(), Ok(None)));
-            if !running {
-                if !zellij::is_live(session)? {
-                    bail!("zellij session {session} went away");
-                }
-                self.0 = Some(
-                    Command::new("script")
-                        .args([
-                            "-q",
-                            "-c",
-                            &format!(
-                                "stty rows 50 cols 160; exec zellij attach {}",
-                                wt_core::util::shell_quote(session)
-                            ),
-                            "/dev/null",
-                        ])
-                        .env("TERM", "xterm-256color")
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .context("failed to run script")?,
-                );
-            }
-            if zellij::has_client(session).unwrap_or(false) {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-
-impl Drop for TemporaryClient {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// The first shell pane, as (pane, tab), once the session has one.
-fn shell_pane(session: &str, tab: Option<u32>) -> Result<(u32, u32)> {
-    loop {
-        if let Some(pane) = zellij::panes(session)?
-            .into_iter()
-            .find(|p| !p.is_plugin && tab.is_none_or(|t| p.tab_id == t))
-        {
-            return Ok((pane.id, pane.tab_id));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn open(pick: Pick) -> Result<std::convert::Infallible> {
+fn open(pick: Pick) -> Result<()> {
     let t = target(pick)?;
     let session = t.session.as_str();
-
-    // Outside a pane: zellij refuses to start a session from inside one, and
-    // actions then target the session rather than the pane's.
-    let pane_env: Option<Vec<(&str, String)>> = std::env::var_os("ZELLIJ").map(|_| {
-        PANE_VARS
-            .iter()
-            .map(|v| (*v, std::env::var(v).unwrap_or_default()))
-            .collect()
-    });
-    for var in PANE_VARS {
-        std::env::remove_var(var);
-    }
-
-    let mut client = TemporaryClient(None);
-    let mut created = false;
-    let mut startup = None;
-    if !zellij::has_client(session).unwrap_or(false) {
-        created = !zellij::exists(session)?;
-        // The server is started on its own first, as wt does: forked by the
-        // temporary client, it could die with that client. Panes inherit the
-        // server's TERM, unset when run from the bar.
-        if !zellij::is_live(session)? {
-            std::env::set_var("TERM", "xterm-256color");
-            zellij::start_detached(session, &t.root)?;
-        }
-        client.ensure(session)?;
-        // Kept from here: zellij can answer a later query with nothing.
-        startup = Some(shell_pane(session, None)?);
-        // The members' tabs, as attaching with wt lays them out. The client can
-        // still drop out between being listed and wt asking for it.
-        if t.members {
-            let mut tries = 0;
-            loop {
-                client.ensure(session)?;
-                tries += 1;
-                match wt(&["tabs", session]) {
-                    Ok(_) => break,
-                    Err(err) if tries == 5 => return Err(err),
-                    Err(_) => {}
-                }
-            }
-        }
-        client.ensure(session)?;
-    }
-
+    // The tab a new session starts with, which goes once it has one of use.
+    let startup = if t.members {
+        wt(&["tabs", session])?;
+        None
+    } else {
+        gibus::up(session, &t.root)?
+    };
     match &t.kind {
-        Kind::Review { tab } => open_review_tab(&t, tab, startup.filter(|_| created))?,
-        Kind::Mine { dir } => {
-            // wt tabs already replaced a wt session's startup tab with the members'.
-            let lone = startup
-                .filter(|_| created && !t.members)
-                .map(|(_, tab)| tab);
-            open_repo_tab(&t, dir, lone)?
-        }
+        Kind::Review { tab } => open_review_tab(&t, tab)?,
+        Kind::Mine { dir } => open_repo_tab(&t, dir)?,
     }
-    drop(client);
-
-    if let Some(vars) = pane_env {
-        for (var, value) in vars {
-            std::env::set_var(var, value);
-        }
-        zellij::switch_to(session)?;
-        std::process::exit(0);
+    if let Some(pane) = startup {
+        gibus::act(pane, &["close-tab"])?;
     }
-    // A window already showing the session is focused rather than attached to a
-    // second time, and run without a terminal, the session opens in a window of its own.
-    let err = Command::new("zellij-attach")
-        .args(["--focus", session])
-        .exec();
-    Err(err).context("failed to run zellij-attach")
+    gibus::show(session)
 }
 
-fn open_review_tab(t: &Target, tab: &str, startup: Option<(u32, u32)>) -> Result<()> {
+fn open_review_tab(t: &Target, tab: &str) -> Result<()> {
     let session = t.session.as_str();
-    let root = t.root.to_string_lossy();
-    let cmd = [
-        "--cwd", &root, "--", "zsh", "-i", "-c", CHECKOUT, "zsh", &t.repo, &t.url,
-    ];
-    if let Some((pane, tab_id)) = startup {
-        // A fresh session's lone shell tab becomes the PR's.
-        zellij::rename_tab(session, tab_id, tab)?;
-        let pane = format!("terminal_{pane}");
-        let mut action = vec![
-            "new-pane",
-            "--in-place",
-            "--close-replaced-pane",
-            "--pane-id",
-            &pane,
-            "--name",
-            tab,
-        ];
-        action.extend(cmd);
-        zellij::act(session, &action, "open the PR in")?;
-        return Ok(());
-    }
-    let tabs = zellij::tabs(session)?;
+    let tabs = gibus::tabs(session)?;
     if let Some(existing) = tabs.iter().find(|x| x.name == tab) {
-        return zellij::go_to_tab(session, existing.tab_id);
+        return show(existing);
     }
+    let command = ["zsh", "-i", "-c", CHECKOUT, "zsh", &t.repo, &t.url];
+    gibus::new_tab(session, tab, &t.root, &command)?;
     // Another PR of the repo shares its worktree: its tab is closed once the new
     // one exists, so the session never runs out of tabs, which would end it.
     let prefix = format!("{}#", t.repo);
-    let stale: Vec<u32> = tabs
-        .iter()
-        .filter(|x| x.name.starts_with(&prefix))
-        .map(|x| x.tab_id)
-        .collect();
-    let id = zellij::new_tab_with(session, tab, &cmd)?;
-    // Named after the tab, the pane titles the window "reviews | <tab>", as the
-    // other panes do.
-    let (pane, _) = shell_pane(session, Some(id))?;
-    zellij::rename_pane(session, pane, tab)?;
-    for id in stale {
-        zellij::close_tab(session, id)?;
+    for stale in tabs.iter().filter(|x| x.name.starts_with(&prefix)) {
+        gibus::act(stale.pane()?, &["close-tab"])?;
     }
     Ok(())
 }
 
 /// The tab of a repo, by the last word of its name as wt matches it, or a review
 /// tab of the repo (<repo>#<number>) in the reviews session.
-fn open_repo_tab(t: &Target, dir: &Path, lone: Option<u32>) -> Result<()> {
+fn open_repo_tab(t: &Target, dir: &Path) -> Result<()> {
     let session = t.session.as_str();
     let prefix = format!("{}#", t.repo);
-    let found = zellij::tabs(session).ok().and_then(|tabs| {
-        tabs.into_iter().find(|x| {
-            zellij::tab_is_for(&x.name, &t.repo)
-                || x.name
-                    .split_whitespace()
-                    .last()
-                    .is_some_and(|w| w.starts_with(&prefix))
-        })
-    });
-    if let Some(tab) = found {
-        return zellij::go_to_tab(session, tab.tab_id);
+    let is_its = |tab: &&Tab| {
+        gibus::tab_is_for(&tab.name, &t.repo)
+            || tab
+                .name
+                .split_whitespace()
+                .last()
+                .is_some_and(|word| word.starts_with(&prefix))
+    };
+    if let Some(tab) = gibus::tabs(session)?.iter().find(is_its) {
+        return show(tab);
     }
-    zellij::new_tab(session, dir, &zellij::tab_name(dir, &t.repo))?;
-    // A fresh session's lone shell tab goes once the repo's exists, so the
-    // session never empties.
-    if let Some(lone) = lone {
-        zellij::close_tab(session, lone)?;
-    }
+    gibus::new_tab(session, &gibus::tab_name(dir, &t.repo), dir, &[])?;
+    Ok(())
+}
+
+fn show(tab: &Tab) -> Result<()> {
+    gibus::act(tab.pane()?, &["show"])?;
     Ok(())
 }
 

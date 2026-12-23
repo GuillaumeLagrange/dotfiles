@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use wt_core::config::Config;
 use wt_core::registry::Registry;
 use wt_core::session::{self, Session};
-use wt_core::{git, hydrate, util, zellij};
+use wt_core::{gibus, git, hydrate, util};
 
 use crate::cmd;
 
@@ -21,14 +21,12 @@ pub fn run(cfg: &Config, id: &str, name: &str) -> Result<()> {
         "session `{new_id}` already exists"
     );
 
-    // Its panes hold the old root in their environment and their cwd, and zellij
-    // knows it by the old name: nothing a rename from out here can update.
-    if zellij::available() {
-        anyhow::ensure!(
-            !zellij::is_live(&id)?,
-            "`{id}` has a running zellij session; quit it first"
-        );
-    }
+    // Its panes hold the old root in their environment and their cwd: nothing a
+    // rename from out here can update.
+    anyhow::ensure!(
+        !gibus::is_live(&id)?,
+        "`{id}` has a running gibus session; end it first (`gibus kill {id}`)"
+    );
 
     let path = if session.path == cfg.session_path(&id) {
         let to = cfg.session_path(&new_id);
@@ -52,10 +50,8 @@ pub fn run(cfg: &Config, id: &str, name: &str) -> Result<()> {
     reg.save()?;
     println!("{id} -> {new_id} ({})", path.display());
 
-    // Saved for resurrection under the old name, with the old cwds in its layout.
-    if zellij::available() {
-        zellij::delete(&id)?;
-    }
+    // Kept from before a reboot under the old name, with the old directories.
+    gibus::kill(&id)?;
 
     if moved {
         let renamed = Session::from_registry(&reg, &new_id)?;

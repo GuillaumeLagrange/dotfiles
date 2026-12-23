@@ -1,9 +1,12 @@
 //! `reviews open` end to end, headless: real git repos, a real wt registry and real
-//! zellij sessions, in a throwaway machine of their own. The fixture's
-//! `XDG_RUNTIME_DIR` gives zellij its own socket directory, so the tests' sessions
-//! never meet the user's. What would reach the desktop is stubbed and recorded:
-//! `zellij-attach` (focusing or opening a window), `notify-send`, and `gh`, whose
-//! `pr checkout` switches to the branch the fixture registered for that PR.
+//! gibus sessions, in a throwaway machine of their own. The fixture's directories give
+//! gibus its own socket, so the tests' sessions never meet the user's. What would reach
+//! the desktop is stubbed and recorded: `gibus-open` (focusing or opening a window),
+//! `notify-send`, `zsh` in the PR's tab, and `gh`, whose `pr checkout` switches to the
+//! branch the fixture registered for that PR.
+//!
+//! gibus is no package of the dotfiles yet: `GIBUS_BIN`, or the build in
+//! `~/projects/gibus`. The nix check, which has neither, leaves this file out.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,7 +29,8 @@ struct Run {
 #[derive(Debug, Clone)]
 struct Tab {
     name: String,
-    id: u64,
+    pane: u64,
+    cwd: String,
     active: bool,
 }
 
@@ -62,6 +66,21 @@ static WT: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
     target.join("debug/wt")
 });
 
+fn gibus() -> PathBuf {
+    let built = || {
+        let home = std::env::var_os("HOME").expect("a home");
+        let target = PathBuf::from(home).join("projects/gibus/target");
+        ["release/gibus", "debug/gibus"]
+            .map(|bin| target.join(bin))
+            .into_iter()
+            .find(|bin| bin.exists())
+    };
+    std::env::var_os("GIBUS_BIN")
+        .map(PathBuf::from)
+        .or_else(built)
+        .expect("no gibus: build ~/projects/gibus or set GIBUS_BIN")
+}
+
 fn write_exe(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
@@ -73,21 +92,8 @@ impl Fixture {
     /// also has `feature` there, the branch of PR 7.
     fn new() -> Self {
         static N: AtomicUsize = AtomicUsize::new(0);
-        // Servers of fixtures already gone: a test nextest killed never dropped
-        // its own, and an orphan of zellij's race can outlive the sweep in `drop`.
-        // Gone means without its marker: such a server makes its directories again.
-        let tmp = std::env::temp_dir();
-        kill_servers(|socket| {
-            socket
-                .strip_prefix(&tmp)
-                .ok()
-                .and_then(|rest| rest.iter().next())
-                .is_some_and(|dir| {
-                    dir.to_string_lossy().starts_with("rv") && !tmp.join(dir).join(MARKER).exists()
-                })
-        });
-        // Short: zellij's socket path has to fit in a sockaddr_un.
-        let root = tmp.join(format!(
+        // Short: a socket's path has to fit in a sockaddr_un.
+        let root = std::env::temp_dir().join(format!(
             "rv{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
@@ -101,14 +107,12 @@ impl Fixture {
             ("XDG_CACHE_HOME", "cache"),
             ("XDG_DATA_HOME", "data"),
             ("XDG_RUNTIME_DIR", "run"),
-            // zellij's log, which the machine's own sessions write to as well.
             ("TMPDIR", "tmp"),
         ] {
             let path = root.join(rel);
             std::fs::create_dir_all(&path).unwrap();
             env.push((var.to_owned(), path.display().to_string()));
         }
-        std::fs::write(root.join(MARKER), "").unwrap();
 
         let bin = root.join("bin");
         let log = root.join("log");
@@ -116,9 +120,14 @@ impl Fixture {
         std::fs::create_dir_all(&log).unwrap();
         let log_s = log.display();
         write_exe(
-            &bin.join("zellij-attach"),
-            &format!("echo \"$*\" >> {log_s}/attach\n"),
+            &bin.join("gibus-open"),
+            &format!("echo \"$*\" >> {log_s}/open\n"),
         );
+        write_exe(
+            &bin.join("zsh"),
+            &format!("echo \"$*\" >> {log_s}/zsh\nexec sleep 1000\n"),
+        );
+        std::os::unix::fs::symlink(gibus(), bin.join("gibus")).unwrap();
         write_exe(
             &bin.join("notify-send"),
             &format!("echo \"$*\" >> {log_s}/notify\n"),
@@ -143,8 +152,7 @@ impl Fixture {
         // wt runs a repo's hooks through `$SHELL -i`. A real interactive shell
         // claims the terminal the tests run in, and is stopped for it (SIGTTOU)
         // since nextest puts each test in a process group of its own: the test
-        // hangs. So `-i` is dropped and the rest runs non-interactively. `script`
-        // runs its command through `$SHELL -c` as well.
+        // hangs. So `-i` is dropped and the rest runs non-interactively.
         write_exe(
             &bin.join("shell"),
             "[ \"$1\" = -i ] && shift\nexec sh \"$@\"\n",
@@ -174,16 +182,6 @@ impl Fixture {
         }
 
         let f = Fixture { root, env };
-        // The real config and layout: what review drives in production.
-        let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/shell");
-        let zellij = f.root.join("config/zellij");
-        std::fs::create_dir_all(zellij.join("layouts")).unwrap();
-        std::fs::copy(shell.join("zellij.kdl"), zellij.join("config.kdl")).unwrap();
-        std::fs::copy(
-            shell.join("zellij-layout-guiom.kdl"),
-            zellij.join("layouts/guiom.kdl"),
-        )
-        .unwrap();
         let ws = f.ws();
         f.write(
             "config/wt/config.toml",
@@ -325,112 +323,39 @@ impl Fixture {
         }
     }
 
-    /// A zellij action's stdout, run again while zellij says the session is not
-    /// there: that check fails now and then on a live one, before anything is
-    /// sent (see `run` in wt's `zellij.rs`). With other sessions up, it says so on
-    /// stderr and lists them, exiting 0. Said five times over, the session is gone.
-    /// None when zellij stopped waiting for the action, which still runs (see
-    /// `outcome_unknown` there).
-    fn zellij(&self, session: &str, args: &[&str]) -> Option<String> {
-        for _ in 0..5 {
-            let out = self
-                .command("zellij")
-                .args(["-s", session, "action"])
-                .args(args)
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if stderr.contains("its outcome is unknown")
-                || stderr.contains("Timeout listing tabs")
-                || stderr.contains("Timeout listing panes")
-            {
-                return None;
-            }
-            if !(stderr.contains("There is no active session!")
-                || stderr.contains("not found. The following sessions are active"))
-            {
-                return Some(String::from_utf8_lossy(&out.stdout).into_owned());
-            }
-        }
-        panic!("`{session}` is not running, for {args:?}");
-    }
-
-    /// A JSON list action's answer. One that is not a list is asked again:
-    /// zellij answers with nothing until a just-attached client's screen is up,
-    /// and can print nothing whenever a pane or tab closes (see `query` in wt's
-    /// `zellij.rs`). So is one zellij stopped waiting for, however often.
-    fn list(&self, session: &str, args: &[&str]) -> Vec<serde_json::Value> {
-        loop {
-            if let Some(Ok(list)) = self
-                .zellij(session, args)
-                .map(|out| serde_json::from_str(&out))
-            {
-                return list;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+    fn gibus(&self, args: &[&str]) -> String {
+        let out = self.command("gibus").args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "gibus {args:?}: {stderr}");
+        String::from_utf8(out.stdout).unwrap()
     }
 
     fn tabs(&self, session: &str) -> Vec<Tab> {
-        self.list(session, &["list-tabs", "--json"])
+        let listed: Vec<serde_json::Value> =
+            serde_json::from_str(&self.gibus(&["list", "--json"])).unwrap();
+        let session = listed.iter().find(|s| s["name"] == session);
+        let tabs = session.expect("the session runs")["tabs"].as_array();
+        tabs.unwrap()
             .iter()
             .map(|t| Tab {
                 name: t["name"].as_str().unwrap().to_owned(),
-                id: t["tab_id"].as_u64().unwrap(),
-                active: t["active"].as_bool().unwrap(),
+                pane: t["panes"][0]["id"].as_u64().unwrap(),
+                cwd: t["panes"][0]["cwd"].as_str().unwrap().to_owned(),
+                active: t["shown"].as_bool().unwrap(),
             })
             .collect()
     }
 
-    /// `body` run while a client is attached, as a user's window would be;
-    /// with the tabs as that client sees them once one is active for it.
-    fn attached<T>(&self, session: &str, body: impl FnOnce(&[Tab]) -> T) -> T {
-        let spawn = || {
-            self.command("script")
-                .args([
-                    "-q",
-                    "-c",
-                    &format!("stty rows 50 cols 160; exec zellij attach {session}"),
-                    "/dev/null",
-                ])
-                .env("TERM", "xterm-256color")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap()
-        };
-        let mut client = spawn();
-        let tabs = loop {
-            // A server still loading its plugins can drop a client the moment it
-            // arrives ("lost connection"), and a user would attach again.
-            if matches!(client.try_wait(), Ok(Some(_))) {
-                client = spawn();
+    /// The windows asked for, once there are as many: each opens on its own.
+    fn opened(&self, count: usize) -> Vec<String> {
+        eprintln!("waiting for {count} windows");
+        loop {
+            let log = self.log("open");
+            if log.lines().count() >= count {
+                return log.lines().map(str::to_owned).collect();
             }
-            let tabs = self.tabs(session);
-            if tabs.iter().any(|t| t.active) {
-                break tabs;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        };
-        let out = body(&tabs);
-        let _ = client.kill();
-        let _ = client.wait();
-        out
-    }
-
-    /// The tabs as a client attaching now sees them, which is what the stubbed
-    /// `zellij-attach` would show: a tab is only active for a client.
-    fn tabs_seen(&self, session: &str) -> Vec<Tab> {
-        self.attached(session, |tabs| tabs.iter().map(Tab::clone).collect())
-    }
-
-    /// Working directories of a tab's terminal panes.
-    fn cwds(&self, session: &str, tab: u64) -> Vec<String> {
-        self.list(session, &["list-panes", "--json"])
-            .iter()
-            .filter(|p| p["is_plugin"] == false && p["tab_id"] == tab)
-            .filter_map(|p| p["pane_cwd"].as_str().map(str::to_owned))
-            .collect()
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     fn log(&self, name: &str) -> String {
@@ -444,43 +369,8 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = self
-            .command("zellij")
-            .args(["kill-all-sessions", "--yes"])
-            .output();
-        let _ = self
-            .command("zellij")
-            .args(["delete-all-sessions", "--yes", "--force"])
-            .output();
-        kill_servers(|socket| socket.starts_with(&self.root));
+        let _ = self.command("gibus").arg("stop").output();
         let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-/// Written in a fixture's directory while it lives.
-const MARKER: &str = ".fixture";
-
-/// SIGKILLs the zellij servers whose socket `matches` (zellij catches SIGTERM).
-/// One whose name zellij gave to another server (an `attach --create` that took
-/// it for gone, see wt's `zellij.rs`) has no socket left for kill-all-sessions
-/// to reach.
-fn kill_servers(matches: impl Fn(&Path) -> bool) {
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let argv: Vec<String> = cmdline
-            .split(|&b| b == 0)
-            .map(|a| String::from_utf8_lossy(a).into_owned())
-            .collect();
-        if argv.get(1).is_some_and(|a| a == "--server")
-            && argv.get(2).is_some_and(|s| matches(Path::new(s)))
-        {
-            let _ = Command::new("kill")
-                .arg("-KILL")
-                .arg(entry.file_name())
-                .status();
-        }
     }
 }
 
@@ -502,11 +392,11 @@ fn mine_goes_to_the_wt_session_holding_the_branch() {
 
     assert_ok(&f.review(&["--mine", URL, "feature"]));
 
-    let tabs = f.tabs_seen("feat");
+    let tabs = f.tabs("feat");
     let app: Vec<_> = tabs.iter().filter(|t| t.is_for("app")).collect();
     assert_eq!(app.len(), 1, "one app tab, laid out by wt: {tabs:?}");
     assert!(app[0].active, "the app tab is selected: {tabs:?}");
-    assert_eq!(f.log("attach"), "--focus feat\n");
+    assert_eq!(f.opened(1), ["feat"]);
     assert_eq!(f.log("gh"), "", "nothing is checked out");
     assert_eq!(
         f.branch(&f.ws().join("app")),
@@ -522,19 +412,13 @@ fn mine_opens_the_repo_tab_a_wt_session_lacks() {
     let worktree = f.ws().join("sessions/feat/app");
     f.git(&worktree, &["switch", "-q", "feature"]);
     assert_ok(&f.review(&["--mine", URL, "feature"]));
-    // Closed from a window, as a user would. zellij can report the action done
-    // before it is, so the tab is waited out, however long it takes.
-    f.attached("feat", |tabs| {
-        let app = tabs.iter().find(|t| t.is_for("app")).unwrap();
-        f.zellij("feat", &["close-tab-by-id", &app.id.to_string()]);
-        while f.tabs("feat").iter().any(|t| t.id == app.id) {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    });
+    let app = f.tabs("feat").into_iter().find(|t| t.is_for("app"));
+    let pane = app.unwrap().pane.to_string();
+    f.gibus(&["--pane", &pane, "close-tab"]);
 
     assert_ok(&f.review(&["--mine", URL, "feature"]));
 
-    let tabs = f.tabs_seen("feat");
+    let tabs = f.tabs("feat");
     let app = tabs
         .iter()
         .find(|t| t.is_for("app"))
@@ -544,7 +428,7 @@ fn mine_opens_the_repo_tab_a_wt_session_lacks() {
         tabs.iter().any(|t| t.is_for("lib")),
         "the other member's tab stays: {tabs:?}"
     );
-    assert_eq!(f.cwds("feat", app.id), [worktree.display().to_string()]);
+    assert_eq!(app.cwd, worktree.display().to_string());
 }
 
 #[test]
@@ -555,15 +439,15 @@ fn mine_checks_the_branch_out_in_the_main_session() {
 
     let app = f.ws().join("app");
     assert_eq!(f.branch(&app), "feature");
-    let tabs = f.tabs_seen("main");
+    let tabs = f.tabs("main");
     assert_eq!(
         tabs.len(),
         1,
         "the fresh session's startup tab is replaced: {tabs:?}"
     );
     assert!(tabs[0].is_for("app") && tabs[0].active, "{tabs:?}");
-    assert_eq!(f.cwds("main", tabs[0].id), [app.display().to_string()]);
-    assert_eq!(f.log("attach"), "--focus main\n");
+    assert_eq!(tabs[0].cwd, app.display().to_string());
+    assert_eq!(f.opened(1), ["main"]);
     assert_eq!(f.log("notify"), "");
 }
 
@@ -572,14 +456,11 @@ fn mine_reuses_the_main_session_tab() {
     let f = Fixture::new();
     assert_ok(&f.review(&["--mine", URL, "feature"]));
     assert_ok(&f.review(&["--mine", "https://github.com/acme/lib/pull/8", "fix"]));
-    assert!(f
-        .tabs_seen("main")
-        .iter()
-        .any(|t| t.is_for("lib") && t.active));
+    assert!(f.tabs("main").iter().any(|t| t.is_for("lib") && t.active));
 
     assert_ok(&f.review(&["--mine", URL, "feature"]));
 
-    let tabs = f.tabs_seen("main");
+    let tabs = f.tabs("main");
     assert_eq!(tabs.len(), 2, "{tabs:?}");
     assert!(tabs.iter().any(|t| t.is_for("app") && t.active), "{tabs:?}");
     assert_eq!(f.branch(&f.ws().join("lib")), "fix");
@@ -603,7 +484,7 @@ fn mine_leaves_a_dirty_checkout_alone() {
         std::fs::read_to_string(f.ws().join("app/README.md")).unwrap(),
         "# edited\n"
     );
-    let tabs = f.tabs_seen("main");
+    let tabs = f.tabs("main");
     assert!(
         tabs.iter().any(|t| t.is_for("app") && t.active),
         "the tab still opens: {tabs:?}"
@@ -624,13 +505,37 @@ fn pr_opens_its_tab_in_the_reviews_session() {
         "the fresh session's startup tab is the PR's: {tabs:?}"
     );
     assert_eq!(tabs[0].name, "app#7");
-    assert_eq!(f.log("attach"), "--focus reviews\n");
+    assert_eq!(f.opened(1), ["reviews"]);
 }
 
 #[test]
-fn mine_fails_when_zellij_cannot_start_the_session() {
+fn another_pr_of_the_repo_takes_the_place_of_the_first() {
     let f = Fixture::new();
-    // A name zellij refuses to start a session under.
+    f.wt(&["new", "reviews", "--repo", "app", "--repo", "lib"]);
+    let names =
+        |f: &Fixture| -> Vec<String> { f.tabs("reviews").into_iter().map(|t| t.name).collect() };
+    let other = "https://github.com/acme/lib/pull/8";
+    assert_ok(&f.review(&["--pr", other]));
+    assert_ok(&f.review(&["--pr", URL]));
+    assert_eq!(names(&f), ["lib#8", "app#7"]);
+    // One there already is shown as it is.
+    assert_ok(&f.review(&["--pr", other]));
+    assert!(f.tabs("reviews")[0].active);
+
+    assert_ok(&f.review(&["--pr", "https://github.com/acme/app/pull/9"]));
+    let mut left = names(&f);
+    left.sort();
+    assert_eq!(left, ["app#9", "lib#8"]);
+    assert_eq!(f.opened(4).len(), 4);
+    let ran = f.log("zsh");
+    assert_eq!(ran.matches("pull/8").count(), 1, "{ran}");
+    assert!(ran.contains("gh pr checkout"), "{ran}");
+}
+
+#[test]
+fn mine_fails_when_gibus_cannot_start_the_session() {
+    let f = Fixture::new();
+    // A name gibus refuses to start a session under.
     let ws = f.ws().display().to_string();
     f.write(
         "config/wt/config.toml",
@@ -646,7 +551,7 @@ fn mine_fails_when_zellij_cannot_start_the_session() {
         f.log("notify")
     );
     assert_eq!(
-        f.log("attach"),
+        f.log("open"),
         "",
         "no window on a session review could not lay out"
     );
