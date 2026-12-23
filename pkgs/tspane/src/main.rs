@@ -73,6 +73,8 @@ struct App {
     /// The host's first image id, when it lays the cells out.
     embed: Option<u32>,
     held: Vec<u8>,
+    /// The keyboard flags set on the page's screen, while a page covers the pane.
+    page_keys: Option<u8>,
     flow: Option<Flow>,
     /// Mouse modes the program set, in order.
     mouse_modes: Vec<u8>,
@@ -118,6 +120,7 @@ impl App {
             page: None,
             embed: None,
             held: Vec::new(),
+            page_keys: None,
             flow: None,
             mouse_modes: Vec::new(),
             capturing: false,
@@ -151,6 +154,10 @@ impl App {
                 self.out.extend_from_slice(bytes);
                 self.cursor = None;
             }
+            // For the program's own screen, once it shows again; `sync_keys` sets the page's.
+            Kind::Control if self.page_keys.is_some() && filter::sets_keys(bytes) => {
+                self.held.extend_from_slice(bytes);
+            }
             Kind::Control => self.out.extend_from_slice(bytes),
             Kind::Mouse => {
                 self.mouse_modes.extend_from_slice(bytes);
@@ -161,6 +168,16 @@ impl App {
         }
         self.screen.feed(bytes);
         self.screen.take_replies();
+        self.sync_keys();
+    }
+
+    /// Gives the page's screen the keyboard flags of the program's: terminals keep them per screen.
+    fn sync_keys(&mut self) {
+        let flags = self.screen.key_flags();
+        if self.page_keys.is_some_and(|set| set != flags) {
+            self.page_keys = Some(flags);
+            let _ = write!(self.out, "\x1b[={flags};1u");
+        }
     }
 
     /// Opens the GPU, or turns surfaces off: the program then hears no answer and draws itself.
@@ -248,8 +265,10 @@ impl App {
                     Cover::Host(Rows::at(id))
                 } else {
                     self.out.extend_from_slice(b"\x1b[?1049h\x1b[?25l\x1b[2J");
+                    self.page_keys = Some(0);
                     Cover::Pane(Page::new())
                 });
+                self.sync_keys();
             }
             (false, true) => {
                 self.uncover();
@@ -266,6 +285,9 @@ impl App {
     fn uncover(&mut self) {
         if let Some(Cover::Pane(page)) = self.page.take() {
             page.clear(&mut self.out);
+            if self.page_keys.take().is_some_and(|flags| flags != 0) {
+                self.out.extend_from_slice(b"\x1b[=0;1u");
+            }
             self.out.extend_from_slice(b"\x1b[?1049l\x1b[?25h");
         }
         self.out.append(&mut self.held);
