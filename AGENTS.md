@@ -264,7 +264,8 @@ side.
   when the connection drops; `to-host.sh gullywash` in the checkout puts gibus there, after each update.
   omp draws itself there; `tspane` is only for nvim's markdown page.
   `ai/omp/extensions/gibus.ts` tells it each omp's session (`gibus resume`), which a session opened again after a
-  reboot or a `gibus stop` runs in its pane.
+  reboot or a `gibus restart` runs in its pane; `nvim/plugin/gibus.lua` does the same for the files an nvim has
+  open, unless the repository's `Session.vim` holds them. Its user guide is `GUIDE.md` in its repo.
 - zellij session colours (`zellij-sessions.nix`, `pkgs/zellij-sessions/`): each session gets a colour of the
   palette there (16: stylix's hues but aqua, too close to green as a dot, plus blues, violets and darker or
   lighter shades it lacks), set and changed from omp-panel's side pane, never declared. It

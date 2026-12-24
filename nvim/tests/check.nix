@@ -23,6 +23,7 @@ let
     fileset = lib.fileset.unions [
       ./.
       ../lua/mdview.lua
+      ../plugin/gibus.lua
       ../lua/surface.lua
       ../lua/surface_marks.lua
       ../../scripts/headless-kitty
