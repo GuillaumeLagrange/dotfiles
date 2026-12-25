@@ -262,7 +262,9 @@ side.
   have neither, leave them out (`pkgs/wt/crates/cli/tests/gibus.rs`, `pkgs/reviews/tests/review.rs`).
   `gibus attach gullywash/main` (or `gibus-open`, given the same) is a session of gullywash over ssh, found again
   when the connection drops; `to-host.sh gullywash` in the checkout puts gibus there, after each update.
-  omp draws itself there; `tspane` is only for nvim's markdown page.
+  omp draws itself there; `tspane` is only for nvim's markdown page. `ai/omp/extensions/session-name.ts` puts the
+  session's name on its prompt's bottom border, and omp's session colour on the border, which omp's native UI
+  leaves out; the colour comes from omp's own status line painter, an internal an omp update can break.
   `ai/omp/extensions/gibus.ts` tells it each omp's session (`gibus resume`), which a session opened again after a
   reboot or a `gibus restart` runs in its pane; `nvim/plugin/gibus.lua` does the same for the files an nvim has
   open, unless the repository's `Session.vim` holds them. Its user guide is `GUIDE.md` in its repo.
