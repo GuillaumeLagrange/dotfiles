@@ -56,14 +56,14 @@ local function shown(eval)
   return eval('sort(map(getwininfo(), \'fnamemodify(bufname(v:val.bufnr), ":t")\'))')
 end
 
-test('a pane comes back on the files open when its terminal went', function()
+local function comes_back(kill)
   local dir = setup()
   local job, eval, run = start(dir, 'first', { 'nvim', 'a' })
   run('vsplit b')
   vim.wait(10000, function()
     return #shown(eval) == 2 and #told(dir) == 1
   end)
-  vim.uv.kill(vim.fn.jobpid(job), 'sighup')
+  kill(vim.fn.jobpid(job), eval('getpid()'))
   vim.fn.jobwait({ job }, 10000)
   local command = vim.split(told(dir)[1], ' ')
   eq({ 'nvim', '-S' }, vim.list_slice(command, 1, 2))
@@ -85,6 +85,20 @@ test('a pane comes back on the files open when its terminal went', function()
     return vim.uv.fs_stat(command[3]) == nil
   end)
   eq(nil, vim.uv.fs_stat(command[3]), 'one that was left is not kept')
+end
+
+test('a pane comes back on the files open when its terminal went', function()
+  comes_back(function(interface)
+    vim.uv.kill(interface, 'sighup')
+  end)
+end)
+
+test('and after a shutdown, which ends both of its processes', function()
+  comes_back(function(interface, server)
+    assert(interface ~= server)
+    vim.uv.kill(server, 'sigterm')
+    vim.uv.kill(interface, 'sigterm')
+  end)
 end)
 
 test('an editor another program opened, or set up by commands, says nothing', function()
