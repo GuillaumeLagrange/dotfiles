@@ -10,6 +10,7 @@
     ];
     netrc-file = "/etc/nix/netrc";
     connect-timeout = 5;
+    filetransfer-retry-attempts = 2;
     fallback = true;
   };
 }

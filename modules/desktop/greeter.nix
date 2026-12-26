@@ -86,7 +86,6 @@ in
 
   fonts.packages = [ pkgs.inter ];
 
-  # The password unlocks the keyring; a fingerprint cannot, and pam_fprintd would
-  # wait for a finger before the password prompt.
-  security.pam.services.greetd.fprintAuth = false;
+  # Don't require password during greetd.
+  security.pam.services.login.fprintAuth = false;
 }
