@@ -514,7 +514,10 @@ fn power_lists_the_mildest_first_and_runs_systemctl() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, _h, mut power) = power(dir.path());
     let ids: Vec<_> = power.entries().iter().map(|e| e.id.clone()).collect();
-    assert_eq!(ids, ["suspend", "hibernate", "reboot", "poweroff"]);
+    assert_eq!(
+        ids,
+        ["suspend", "hibernate", "logout", "reboot", "poweroff"]
+    );
 
     let Outcome::Wait { status, work } = power.activate("suspend", "run", &ctx) else {
         panic!("suspend is waited for");
@@ -523,6 +526,19 @@ fn power_lists_the_mildest_first_and_runs_systemctl() {
     assert_eq!(work.run(), Ok(()));
     let log = std::fs::read_to_string(dir.path().join("systemctl.log")).unwrap();
     assert_eq!(log.trim(), "suspend");
+}
+
+#[test]
+fn power_logs_out_through_niri() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = stub_niri(dir.path());
+    let (ctx, _h, mut power) = power(dir.path());
+    let Outcome::Wait { work, .. } = power.activate("logout", "run", &ctx) else {
+        panic!("logout is waited for");
+    };
+    assert_eq!(work.run(), Ok(()));
+    assert_eq!(logged(&log), ["action", "quit", "--skip-confirmation"]);
+    assert!(!dir.path().join("systemctl.log").exists());
 }
 
 #[test]

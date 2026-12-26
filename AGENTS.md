@@ -246,7 +246,7 @@ side.
   prompts), Mod+\ gibus sessions, then zellij's (zsm's picker: Enter focuses the session's window or opens
   one, Alt+Enter a new window, Ctrl+R restarts a zellij one, Shift+Delete deletes, Alt+C picks its colour, an
   unknown name creates it, in gibus on Enter and in zellij on Alt+Enter), Mod+Shift+O files, Mod+Escape
-  power (sleep, hibernate, reboot, power off; Mod+Shift+Escape is niri's shortcut-inhibit toggle), and on work
+  power (sleep, hibernate, log out, reboot, power off; Mod+Shift+Escape is niri's shortcut-inhibit toggle), and on work
   hosts Mod+Shift+\ PRs. In the panel, `/name ` or `/short ` switches mode, Ctrl+N/Ctrl+P move, Ctrl+K lists
   the row's actions. Firefox's tabs come from the TabCtl extension, installed in every profile by policy, and
   its native host (`pkgs/tabctl/`), over D-Bus.

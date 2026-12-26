@@ -37,7 +37,7 @@ Frecency (picks per entry, halving every two weeks) is kept in
 | Sessions | `sessions` | `s` | gibus' sessions, then zellij's, live and resurrectable, in zellij-sessions' order |
 | Reviews | `reviews` | `r` | the PRs of `reviews --json`, by tab |
 | Files | `files` | `f` | files under the configured roots, .gitignore respected |
-| Power | `power` | `x` | sleep, hibernate, reboot, power off, mildest first |
+| Power | `power` | `x` | sleep, hibernate, log out, reboot, power off, mildest first |
 
 A mode the config disables is left out of `hello` and refuses `open`.
 
@@ -194,7 +194,8 @@ Nix wrapper sets, so what a pick runs never depends on the session's `PATH`.
   and picking one sets it in the registry.
 - Files: `ignore`'s parallel walker, published in batches, kept 5 minutes, dropped 10 minutes
   after the panel left the mode.
-- Power: `systemctl suspend|hibernate|reboot|poweroff`, waited for (`Outcome::Wait`), so
+- Power: `systemctl suspend|hibernate|reboot|poweroff`, and `niri msg action quit
+  --skip-confirmation` to log out, waited for (`Outcome::Wait`), so
   logind refusing (hibernation without swap) shows in the panel. Frecency is off: the order
   stays mildest first, so a stray Enter only suspends.
 

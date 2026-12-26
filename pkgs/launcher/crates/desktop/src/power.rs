@@ -1,9 +1,9 @@
-//! Power: sleep, hibernate, reboot and power off, through `systemctl`.
+//! Power: sleep, hibernate, reboot and power off through `systemctl`, log out through niri.
 
 use std::process::Command;
 use std::sync::Arc;
 
-use launcher_core::{Action, Ctx, Entry, Icon, Mode, Outcome, Source, Work};
+use launcher_core::{niri, Action, Ctx, Entry, Icon, Mode, Outcome, Source, Work};
 use serde::Deserialize;
 
 /// The `power` config section.
@@ -21,11 +21,21 @@ impl Default for Settings {
     }
 }
 
-/// `(systemctl verb, title, glyph, keywords, what the panel says meanwhile)`, mildest first:
-/// Enter on the first row only suspends.
-const VERBS: [(&str, &str, &str, &str, &str); 4] = [
+/// Not a `systemctl` verb: quitting niri ends the session.
+const LOGOUT: &str = "logout";
+
+/// `(systemctl verb or LOGOUT, title, glyph, keywords, what the panel says meanwhile)`, mildest
+/// first: Enter on the first row only suspends.
+const VERBS: [(&str, &str, &str, &str, &str); 5] = [
     ("suspend", "Sleep", "sleep", "suspend", "Going to sleep…"),
     ("hibernate", "Hibernate", "hibernate", "", "Hibernating…"),
+    (
+        LOGOUT,
+        "Log out",
+        "logout",
+        "logout sign out exit quit",
+        "Logging out…",
+    ),
     ("reboot", "Reboot", "restart", "restart", "Rebooting…"),
     (
         "poweroff",
@@ -79,6 +89,9 @@ impl Source for Power {
         Outcome::Wait {
             status: (*status).into(),
             work: Work::new(move || {
+                if verb == LOGOUT {
+                    return niri::quit().map_err(|err| format!("{err:#}"));
+                }
                 let out = Command::new(&systemctl)
                     .arg(verb)
                     .output()

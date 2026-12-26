@@ -182,6 +182,7 @@ let
     power = glyph "F0425";
     sleep = glyph "F04B2";
     hibernate = glyph "F0717";
+    logout = glyph "F0343";
     restart = glyph "F0709";
     loading = glyph "F0772";
     info = glyph "F02FD";

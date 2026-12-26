@@ -101,6 +101,11 @@ pub fn close_window(id: u64) -> Result<()> {
     msg(&["action", "close-window", "--id", &id.to_string()]).map(drop)
 }
 
+/// Ends the session, without niri's own confirmation.
+pub fn quit() -> Result<()> {
+    msg(&["action", "quit", "--skip-confirmation"]).map(drop)
+}
+
 pub fn windows() -> Result<Vec<Window>> {
     serde_json::from_slice(&msg(&["--json", "windows"])?).context("parsing niri's windows")
 }
